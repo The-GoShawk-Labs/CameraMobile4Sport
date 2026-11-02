@@ -959,6 +959,7 @@ class _PhoneBScorerScreenState extends State<PhoneBScorerScreen>
 
   @override
   void dispose() {
+    _scoreBroadcastDebounce?.cancel();
     _streamerRef?.removeListener(_onStreamerStateChanged);
     _streamerRef = null;
     _streamTimeoutTimer?.cancel();
@@ -3322,6 +3323,18 @@ class _PhoneBScorerScreenState extends State<PhoneBScorerScreen>
     );
   }
 
+  Timer? _scoreBroadcastDebounce;
+
+  void _debouncedBroadcastScore(BuildContext context, MatchProvider match) {
+    _scoreBroadcastDebounce?.cancel();
+    _scoreBroadcastDebounce = Timer(const Duration(milliseconds: 80), () {
+      if (!mounted) return;
+      context.read<P2PConnectionProvider>().broadcastScore(
+        match.toScorePayload,
+      );
+    });
+  }
+
   Widget _buildTactileScorePadWidget(
     BuildContext context,
     MatchProvider match,
@@ -3331,27 +3344,19 @@ class _PhoneBScorerScreenState extends State<PhoneBScorerScreen>
       session: match.session,
       onAddPointA: (pts) {
         match.addPointA(points: pts);
-        context.read<P2PConnectionProvider>().broadcastScore(
-          match.toScorePayload,
-        );
+        _debouncedBroadcastScore(context, match);
       },
       onAddPointB: (pts) {
         match.addPointB(points: pts);
-        context.read<P2PConnectionProvider>().broadcastScore(
-          match.toScorePayload,
-        );
+        _debouncedBroadcastScore(context, match);
       },
       onSubtractPointA: () {
         match.subtractPointA();
-        context.read<P2PConnectionProvider>().broadcastScore(
-          match.toScorePayload,
-        );
+        _debouncedBroadcastScore(context, match);
       },
       onSubtractPointB: () {
         match.subtractPointB();
-        context.read<P2PConnectionProvider>().broadcastScore(
-          match.toScorePayload,
-        );
+        _debouncedBroadcastScore(context, match);
       },
       onAddFoulA: () {
         match.addFoulA();
@@ -3837,7 +3842,6 @@ class _PhoneBScorerScreenState extends State<PhoneBScorerScreen>
     final session = match.session;
     final isServingA = session.currentServer == ServingTeam.teamA;
     final isServingB = session.currentServer == ServingTeam.teamB;
-    final p2p = context.read<P2PConnectionProvider>();
 
     return Row(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -3852,11 +3856,11 @@ class _PhoneBScorerScreenState extends State<PhoneBScorerScreen>
             isServing: isServingA,
             onSubtractPoint: () {
               match.subtractPointA();
-              p2p.broadcastScore(match.toScorePayload);
+              _debouncedBroadcastScore(context, match);
             },
             onAddPoint: () {
               match.addPointA(points: 1);
-              p2p.broadcastScore(match.toScorePayload);
+              _debouncedBroadcastScore(context, match);
             },
             tag1Label: 'AS!',
             onTag1: () => match.triggerSpecialEvent('AS!'),
@@ -3878,11 +3882,11 @@ class _PhoneBScorerScreenState extends State<PhoneBScorerScreen>
             isServing: isServingB,
             onSubtractPoint: () {
               match.subtractPointB();
-              p2p.broadcastScore(match.toScorePayload);
+              _debouncedBroadcastScore(context, match);
             },
             onAddPoint: () {
               match.addPointB(points: 1);
-              p2p.broadcastScore(match.toScorePayload);
+              _debouncedBroadcastScore(context, match);
             },
             tag1Label: 'ATAK',
             onTag1: () => match.triggerSpecialEvent('ATAK'),

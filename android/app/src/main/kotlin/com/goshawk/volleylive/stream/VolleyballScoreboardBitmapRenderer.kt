@@ -454,9 +454,10 @@ class VolleyballScoreboardBitmapRenderer(
     }
 
     fun updateData(newData: VolleyballScoreboardData) {
+        val normalized = newData.copy(matchClock = resolveClockText(newData.matchClock))
         val prev = currentState.get()
-        if (prev != newData) {
-            currentState.set(newData)
+        if (prev != normalized) {
+            currentState.set(normalized)
             isDirty.set(true)
         }
     }

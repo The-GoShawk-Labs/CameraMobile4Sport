@@ -403,7 +403,7 @@ class RootEncoderLiveStreamService(
         }
 
         var rotation = if (isPortrait) {
-            if (deviceOrientationDegrees == 270 || displayDegrees == 270) 270 else 90
+            if (deviceOrientationDegrees == 180 || displayDegrees == 180) 180 else 0 // Wymuszenie orientacji poziomej (landscape 0/180)
         } else {
             if (deviceOrientationDegrees == 180 || displayDegrees == 180) 180 else 0
         }
@@ -432,7 +432,7 @@ class RootEncoderLiveStreamService(
 
         // Konfiguracja bufora wyjściowego RTMP i gniazda sieciowego (streamClient)
         try {
-            instance.streamClient.resizeCache(newSize = 60)
+            instance.streamClient.resizeCache(newSize = 20)
         } catch (e: Exception) {
             Log.w(TAG, "resizeCache warning: ${e.message}")
         }
@@ -467,7 +467,11 @@ class RootEncoderLiveStreamService(
 
             override fun onCameraError(error: String) {
                 Log.e(TAG, "onCameraError: $error")
-                onStatusEvent?.invoke("ERROR", mapOf("error" to "Błąd kamery RootEncoder: $error"))
+                if (!isUserStopped && (isStreamingActive || isRecordingActive || rtmpCamera2?.isStreaming == true)) {
+                    reopenCameraAfterCollision()
+                } else {
+                    onStatusEvent?.invoke("ERROR", mapOf("error" to "Błąd kamery RootEncoder: $error"))
+                }
             }
 
             override fun onCameraOpened() {
@@ -477,12 +481,34 @@ class RootEncoderLiveStreamService(
 
             override fun onCameraDisconnected() {
                 Log.d(TAG, "onCameraDisconnected")
-                onStatusEvent?.invoke("ERROR", mapOf("error" to "Kamera odłączona (kolizja z innym procesem/CameraX)"))
+                if (!isUserStopped && (isStreamingActive || isRecordingActive || rtmpCamera2?.isStreaming == true)) {
+                    reopenCameraAfterCollision()
+                } else {
+                    onStatusEvent?.invoke("ERROR", mapOf("error" to "Kamera odłączona (kolizja z innym procesem/CameraX)"))
+                }
             }
         })
 
         rtmpCamera2 = instance
         return instance
+    }
+
+    private fun reopenCameraAfterCollision() {
+        scope.launch {
+            delay(350)
+            val camera = rtmpCamera2 ?: return@launch
+            if (isUserStopped || (!camera.isStreaming && !camera.isRecording && !isStreamingActive)) return@launch
+            try {
+                val baseClass = Camera2Base::class.java
+                val cameraManagerField = baseClass.getDeclaredField("cameraManager").apply { isAccessible = true }
+                val cameraManager = cameraManagerField.get(camera) ?: return@launch
+                val openLastCameraMethod = cameraManager.javaClass.getDeclaredMethod("openLastCamera").apply { isAccessible = true }
+                Log.i(TAG, "Re-opening Camera2 session after CameraX/Scanner collision...")
+                openLastCameraMethod.invoke(cameraManager)
+            } catch (e: Exception) {
+                Log.e(TAG, "reopenCameraAfterCollision failed: ${e.message}", e)
+            }
+        }
     }
 
     @Synchronized
@@ -898,8 +924,12 @@ class RootEncoderLiveStreamService(
         } else {
             MediaCodecInfo.CodecProfileLevel.AVCLevel4
         }
-        val safeW = (if (baseWidth > 0) baseWidth else 1920) and 15.inv()
-        val safeH = (if (baseHeight > 0) baseHeight else 1080) and 15.inv()
+        val rawW = maxOf(if (baseWidth > 0) baseWidth else 1280, if (baseHeight > 0) baseHeight else 720)
+        val rawH = minOf(if (baseWidth > 0) baseWidth else 1280, if (baseHeight > 0) baseHeight else 720)
+        // Zachowaj pełne 1920x1080 (bez obcinania 1080 -> 1072) lub wyrównaj do makrobloków 16 (np. 1280x720)
+        val safeW = if (rawW == 1920) 1920 else (rawW and 15.inv())
+        val safeH = if (rawH == 1080) 1080 else (rawH and 15.inv())
+        val safeRotation = if (rotation == 180) 180 else 0
 
         return camera.prepareVideo(
             safeW,
@@ -907,7 +937,7 @@ class RootEncoderLiveStreamService(
             currentFps,
             currentVideoBitrate,
             iFrameInterval,
-            rotation,
+            safeRotation,
             MediaCodecInfo.CodecProfileLevel.AVCProfileBaseline,
             targetLevel
         ) || camera.prepareVideo(
@@ -916,7 +946,7 @@ class RootEncoderLiveStreamService(
             currentFps,
             currentVideoBitrate,
             iFrameInterval,
-            rotation,
+            safeRotation,
             MediaCodecInfo.CodecProfileLevel.AVCProfileBaseline,
             MediaCodecInfo.CodecProfileLevel.AVCLevel31
         ) || camera.prepareVideo(
@@ -925,7 +955,7 @@ class RootEncoderLiveStreamService(
             currentFps,
             currentVideoBitrate,
             iFrameInterval,
-            rotation
+            safeRotation
         )
     }
 

@@ -42,6 +42,9 @@ class CourtStatisticianProvider extends ChangeNotifier {
   bool _isAlgorithmRunning = false;
   double _algorithmConfidence = 0.96;
   int _processedFramesCount = 0;
+  DateTime? _lastCornerNotifyAt;
+  Map<String, double>? _cachedHeatmap;
+  int _cachedHeatmapEventCount = -1;
 
   CourtStatisticianProvider() {
     _initDefaultEngine();
@@ -226,8 +229,17 @@ class CourtStatisticianProvider extends ChangeNotifier {
       );
     }
 
+    if ((_screenCorners[index] - clamped).distanceSquared < 0.25) {
+      return; // Ignoruj sub-pikselowy szum dotyku
+    }
+
     _screenCorners[index] = clamped;
-    notifyListeners();
+    final now = DateTime.now();
+    if (_lastCornerNotifyAt == null ||
+        now.difference(_lastCornerNotifyAt!).inMilliseconds >= 32) {
+      _lastCornerNotifyAt = now;
+      notifyListeners();
+    }
   }
 
   /// Zmiana podziału stref (6, 9, 36)
@@ -322,6 +334,9 @@ class CourtStatisticianProvider extends ChangeNotifier {
   /// Obliczenie intensywności ciepła strefy dla Heatmapy [0.0 - 1.0]
   Map<String, double> getZoneHeatmapIntensities() {
     if (_eventsHistory.isEmpty) return {};
+    if (_cachedHeatmap != null && _cachedHeatmapEventCount == _eventsHistory.length) {
+      return _cachedHeatmap!;
+    }
 
     final Map<String, int> counts = {};
     int maxCount = 0;
@@ -341,6 +356,8 @@ class CourtStatisticianProvider extends ChangeNotifier {
       intensities[key] = count / maxCount;
     });
 
+    _cachedHeatmap = intensities;
+    _cachedHeatmapEventCount = _eventsHistory.length;
     return intensities;
   }
 

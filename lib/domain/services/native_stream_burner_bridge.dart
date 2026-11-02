@@ -126,7 +126,9 @@ class NativeStreamBurnerBridge {
 
   bool get isStreaming =>
       _currentStatus == NativeStreamStatus.streaming ||
-      _currentStatus == NativeStreamStatus.connected;
+      _currentStatus == NativeStreamStatus.connected ||
+      _currentStatus == NativeStreamStatus.connecting ||
+      _currentStatus == NativeStreamStatus.reconnecting;
 
   // Auto-reconnect retry configuration
   int _retryAttempt = 0;

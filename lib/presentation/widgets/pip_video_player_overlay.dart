@@ -201,16 +201,16 @@ class _PipVideoPlayerOverlayState extends State<PipVideoPlayerOverlay> {
     MatchProvider? match;
     P2PConnectionProvider? p2p;
     try {
-      camera = Provider.of<CameraProvider>(context);
+      camera = Provider.of<CameraProvider>(context, listen: false);
     } catch (_) {}
     try {
-      streamer = Provider.of<StreamerProvider>(context);
+      streamer = Provider.of<StreamerProvider>(context, listen: false);
     } catch (_) {}
     try {
-      match = Provider.of<MatchProvider>(context);
+      match = Provider.of<MatchProvider>(context, listen: false);
     } catch (_) {}
     try {
-      p2p = Provider.of<P2PConnectionProvider>(context);
+      p2p = Provider.of<P2PConnectionProvider>(context, listen: false);
     } catch (_) {}
 
     final isPortrait = MediaQuery.orientationOf(context) == Orientation.portrait;
@@ -236,53 +236,55 @@ class _PipVideoPlayerOverlayState extends State<PipVideoPlayerOverlay> {
     return Positioned(
       left: clampedX,
       top: clampedY,
-      child: Visibility(
-        visible: provider.isPipVisible,
-        maintainState: true,
-        maintainAnimation: true,
-        maintainSize: false,
-        child: GestureDetector(
-          onPanUpdate: (details) {
-            provider.updatePipPosition(
-              details.delta,
-              clampBounds: widget.viewportSize,
-              isPortrait: isPortrait,
-              safePadding: safePadding,
-            );
-          },
-          child: Container(
-            key: _pipSurfaceKey,
-            width: pipSize.width,
-            height: pipSize.height,
-            decoration: BoxDecoration(
-              color: const Color(0xFF0F172A),
-              borderRadius: BorderRadius.circular(12),
-              border: Border.all(
-                color: AppTheme.amberAccent.withValues(alpha: 0.8),
-                width: 1.8,
-              ),
-              boxShadow: [
-                BoxShadow(
-                  color: Colors.black.withValues(alpha: 0.75),
-                  blurRadius: 18,
-                  spreadRadius: 3,
-                  offset: const Offset(0, 6),
+      child: RepaintBoundary(
+        child: Visibility(
+          visible: provider.isPipVisible,
+          maintainState: true,
+          maintainAnimation: true,
+          maintainSize: false,
+          child: GestureDetector(
+            onPanUpdate: (details) {
+              provider.updatePipPosition(
+                details.delta,
+                clampBounds: widget.viewportSize,
+                isPortrait: isPortrait,
+                safePadding: safePadding,
+              );
+            },
+            child: Container(
+              key: _pipSurfaceKey,
+              width: pipSize.width,
+              height: pipSize.height,
+              decoration: BoxDecoration(
+                color: const Color(0xFF0F172A),
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(
+                  color: AppTheme.amberAccent.withValues(alpha: 0.8),
+                  width: 1.8,
                 ),
-                ...AppTheme.cyanGlow(blur: 12, opacity: 0.25),
-              ],
-            ),
-            child: ClipRRect(
-              borderRadius: BorderRadius.circular(10),
-              child: sizeState == PipSizeState.miniPill
-                  ? _buildMiniPillContent(camera, streamer)
-                  : _buildFullPipContent(
-                      sizeState: sizeState,
-                      camera: camera,
-                      streamer: streamer,
-                      match: match,
-                      p2p: p2p,
-                      isPortrait: isPortrait,
-                    ),
+                boxShadow: [
+                  BoxShadow(
+                    color: Colors.black.withValues(alpha: 0.75),
+                    blurRadius: 18,
+                    spreadRadius: 3,
+                    offset: const Offset(0, 6),
+                  ),
+                  ...AppTheme.cyanGlow(blur: 12, opacity: 0.25),
+                ],
+              ),
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(10),
+                child: sizeState == PipSizeState.miniPill
+                    ? _buildMiniPillContent(camera, streamer)
+                    : _buildFullPipContent(
+                        sizeState: sizeState,
+                        camera: camera,
+                        streamer: streamer,
+                        match: match,
+                        p2p: p2p,
+                        isPortrait: isPortrait,
+                      ),
+              ),
             ),
           ),
         ),

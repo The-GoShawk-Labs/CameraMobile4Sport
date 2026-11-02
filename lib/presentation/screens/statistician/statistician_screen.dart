@@ -119,7 +119,9 @@ class _StatisticianScreenState extends State<StatisticianScreen> with SingleTick
           child: Stack(
             fit: StackFit.expand,
             children: [
-              _buildMainCourtSurface(context, statsProvider),
+              RepaintBoundary(
+                child: _buildMainCourtSurface(context, statsProvider),
+              ),
 
               // Pływający przycisk Undo w prawym górnym rogu
               Positioned(
@@ -164,7 +166,9 @@ class _StatisticianScreenState extends State<StatisticianScreen> with SingleTick
           child: Stack(
             fit: StackFit.expand,
             children: [
-              _buildMainCourtSurface(context, statsProvider),
+              RepaintBoundary(
+                child: _buildMainCourtSurface(context, statsProvider),
+              ),
 
               // Status kalibracji / trybu
               Positioned(

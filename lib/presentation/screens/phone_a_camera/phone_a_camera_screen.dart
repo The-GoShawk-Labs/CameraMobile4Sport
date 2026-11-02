@@ -71,7 +71,9 @@ class _PhoneACameraScreenState extends State<PhoneACameraScreen> {
       );
       final isNativeActive = NativeStreamBurnerBridge().isStreaming ||
           NativeStreamBurnerBridge().isRecording ||
-          streamer.streamingState == StreamingState.live;
+          streamer.streamingState == StreamingState.live ||
+          streamer.streamingState == StreamingState.connecting ||
+          streamer.streamingState == StreamingState.reconnecting;
       if (!isNativeActive && !camera.isCameraInitialized && !camera.isSimulationMode && !p2p.isSinglePhoneMode) {
         await camera.initializeCamera();
       }
@@ -93,7 +95,14 @@ class _PhoneACameraScreenState extends State<PhoneACameraScreen> {
         if (!mounted) return;
         final currentP2p = context.read<P2PConnectionProvider>();
         final currentCamera = context.read<CameraProvider>();
-        if (currentP2p.connectionState == CameraConnectionState.connected &&
+        final currentStreamer = context.read<StreamerProvider>();
+        final nativeBusy = NativeStreamBurnerBridge().isStreaming ||
+            NativeStreamBurnerBridge().isRecording ||
+            currentStreamer.streamingState == StreamingState.live ||
+            currentStreamer.streamingState == StreamingState.connecting ||
+            currentStreamer.streamingState == StreamingState.reconnecting;
+        if (!nativeBusy &&
+            currentP2p.connectionState == CameraConnectionState.connected &&
             (currentP2p.currentRole == DeviceRole.cameraPhoneA || !currentP2p.isSinglePhoneMode) &&
             !currentCamera.isLiveTransmitting) {
           debugPrint('[PhoneACameraScreen] Dynamic P2P connection detected. Auto-starting live transmission...');
@@ -148,14 +157,16 @@ class _PhoneACameraScreenState extends State<PhoneACameraScreen> {
 
   Future<void> _onToggleLiveTransmission(BuildContext context, CameraProvider camera) async {
     final p2p = context.read<P2PConnectionProvider>();
-    final isPortrait = MediaQuery.orientationOf(context) == Orientation.portrait;
-    if (p2p.isSinglePhoneMode) {
-      final streamer = context.read<StreamerProvider>();
-      final match = context.read<MatchProvider>();
-      final isLive =
-          streamer.streamingState == StreamingState.live ||
-          streamer.streamingState == StreamingState.connecting ||
-          streamer.streamingState == StreamingState.reconnecting;
+    final streamer = context.read<StreamerProvider>();
+    final match = context.read<MatchProvider>();
+    const isPortrait = false; // Wymuszenie orientacji poziomej (16:9 Landscape) dla strumienia RTMP
+    final isRtmpConfigured = streamer.config.serverUrl.trim().isNotEmpty;
+    final isLive =
+        streamer.streamingState == StreamingState.live ||
+        streamer.streamingState == StreamingState.connecting ||
+        streamer.streamingState == StreamingState.reconnecting;
+
+    if (p2p.isSinglePhoneMode || isRtmpConfigured || isLive) {
       if (isLive) {
         await streamer.toggleLiveStream(
           matchSession: match.session,
@@ -522,7 +533,10 @@ class _PhoneACameraScreenState extends State<PhoneACameraScreen> {
         WidgetsBinding.instance.addPostFrameCallback((_) {
           match.syncFromScorePayload(s);
           streamer.updateMatchSession(match.session);
-          _scoreboardBurner.captureAndPush(force: true);
+          if (!NativeStreamBurnerBridge().isStreaming &&
+              !NativeStreamBurnerBridge().isRecording) {
+            _scoreboardBurner.captureAndPush(force: true);
+          }
         });
       }
     }
@@ -545,7 +559,9 @@ class _PhoneACameraScreenState extends State<PhoneACameraScreen> {
           if (_lastBurnedSignature != burnSignature) {
             _lastBurnedSignature = burnSignature;
             WidgetsBinding.instance.addPostFrameCallback((_) {
-              if (mounted) {
+              if (mounted &&
+                  !NativeStreamBurnerBridge().isStreaming &&
+                  !NativeStreamBurnerBridge().isRecording) {
                 _scoreboardBurner.captureAndPush();
               }
             });
@@ -1640,6 +1656,10 @@ class _PhoneACameraScreenState extends State<PhoneACameraScreen> {
     bool isLandscape,
   ) {
     final isRecording = camera.recordingState == RecordingState.recording;
+    final isLiveActive = camera.isLiveTransmitting ||
+        streamer.streamingState == StreamingState.live ||
+        streamer.streamingState == StreamingState.connecting ||
+        streamer.streamingState == StreamingState.reconnecting;
 
     if (!isLandscape) {
       // UKŁAD PIONOWY (PORTRAIT) - DWA RZĘDY: GŁÓWNY PRZYCISK REC (HERO) + KONTROLKI KAMERY
@@ -1668,14 +1688,14 @@ class _PhoneACameraScreenState extends State<PhoneACameraScreen> {
                       padding: const EdgeInsets.symmetric(horizontal: 4),
                       decoration: BoxDecoration(
                         gradient: LinearGradient(
-                          colors: camera.isLiveTransmitting
+                          colors: isLiveActive
                               ? [const Color(0xFF00E676), const Color(0xFF00B0FF)]
                               : [const Color(0xFF00E5FF), const Color(0xFF0091EA)],
                         ),
                         borderRadius: BorderRadius.circular(16),
                         boxShadow: [
                           BoxShadow(
-                            color: (camera.isLiveTransmitting ? AppTheme.greenLive : AppTheme.cyanAccent).withValues(alpha: 0.4),
+                            color: (isLiveActive ? AppTheme.greenLive : AppTheme.cyanAccent).withValues(alpha: 0.4),
                             blurRadius: 10,
                             offset: const Offset(0, 3),
                           ),
@@ -1685,14 +1705,14 @@ class _PhoneACameraScreenState extends State<PhoneACameraScreen> {
                         mainAxisAlignment: MainAxisAlignment.center,
                         children: [
                           Icon(
-                            camera.isLiveTransmitting ? Icons.wifi_tethering : Icons.cell_tower,
+                            isLiveActive ? Icons.wifi_tethering : Icons.cell_tower,
                             color: Colors.black,
                             size: 18,
                           ),
                           const SizedBox(width: 4),
                           Flexible(
                             child: Text(
-                              camera.isLiveTransmitting ? 'TRANSMISJA ON' : 'TRANSMISJA',
+                              isLiveActive ? 'TRANSMISJA ON' : 'TRANSMISJA',
                               overflow: TextOverflow.ellipsis,
                               style: const TextStyle(
                                 fontSize: 11,
@@ -1865,14 +1885,14 @@ class _PhoneACameraScreenState extends State<PhoneACameraScreen> {
                 padding: const EdgeInsets.symmetric(horizontal: 10),
                 decoration: BoxDecoration(
                   gradient: LinearGradient(
-                    colors: camera.isLiveTransmitting
+                    colors: isLiveActive
                         ? [const Color(0xFF00E676), const Color(0xFF00B0FF)]
                         : [const Color(0xFF00E5FF), const Color(0xFF0091EA)],
                   ),
                   borderRadius: BorderRadius.circular(14),
                   boxShadow: [
                     BoxShadow(
-                      color: (camera.isLiveTransmitting ? AppTheme.greenLive : AppTheme.cyanAccent).withValues(alpha: 0.35),
+                      color: (isLiveActive ? AppTheme.greenLive : AppTheme.cyanAccent).withValues(alpha: 0.35),
                       blurRadius: 8,
                       offset: const Offset(0, 2),
                     ),
@@ -1884,13 +1904,13 @@ class _PhoneACameraScreenState extends State<PhoneACameraScreen> {
                     mainAxisAlignment: MainAxisAlignment.center,
                     children: [
                       Icon(
-                        camera.isLiveTransmitting ? Icons.wifi_tethering : Icons.cell_tower,
+                        isLiveActive ? Icons.wifi_tethering : Icons.cell_tower,
                         color: Colors.black,
                         size: 18,
                       ),
                       const SizedBox(width: 5),
                       Text(
-                        camera.isLiveTransmitting ? 'TRANSMISJA ON' : 'START TRANSMISJI',
+                        isLiveActive ? 'TRANSMISJA ON' : 'START TRANSMISJI',
                         textAlign: TextAlign.center,
                         style: const TextStyle(
                           fontSize: 11.5,

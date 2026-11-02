@@ -39,6 +39,25 @@ class WebRtcTransportService implements IWebRtcTransportService {
   int _lastPingSent = 0;
   int _calculatedRttMs = 32;
   final int _droppedFrames = 0;
+  DateTime? _lastFrameSentAt;
+
+  /// Ograniczenia podglądu P2P dla Phone B (PiP): 640x360 @ 15 FPS, ~500 kbps
+  static const Map<String, dynamic> kPreviewMediaConstraints = {
+    'audio': false,
+    'video': {
+      'mandatory': {
+        'maxWidth': '640',
+        'maxHeight': '360',
+        'maxFrameRate': '15',
+      },
+      'optional': [
+        {'googCpuOveruseDetection': true},
+      ],
+    },
+  };
+  static const int kMaxPreviewFps = 15;
+  static const int kMaxPreviewBitrateBps = 500000;
+  static const Duration _minFrameInterval = Duration(milliseconds: 66); // ~15 FPS
 
   WebRtcTransportService({ISignalingService? signalingService})
       : _signalingService = signalingService ?? LocalSignalingService();
@@ -69,6 +88,12 @@ class WebRtcTransportService implements IWebRtcTransportService {
 
   @override
   void sendVideoFrame(Uint8List frameBytes) {
+    final now = DateTime.now();
+    if (_lastFrameSentAt != null &&
+        now.difference(_lastFrameSentAt!) < _minFrameInterval) {
+      return; // Throttling podglądu P2P do maksymalnie 15 FPS
+    }
+    _lastFrameSentAt = now;
     _signalingService.sendVideoFrame(frameBytes);
   }
 
@@ -190,8 +215,8 @@ class WebRtcTransportService implements IWebRtcTransportService {
 
         _healthController.add(
           StreamHealthMetrics(
-            fps: 60,
-            bitrateMbps: 8.4 + (DateTime.now().second % 6) * 0.15,
+            fps: kMaxPreviewFps,
+            bitrateMbps: kMaxPreviewBitrateBps / 1000000.0,
             latencyMs: currentRtt,
             droppedFrames: _droppedFrames,
             networkQuality: currentRtt < 50 ? 'Doskonała' : (currentRtt < 100 ? 'Dobra' : 'Niestabilna'),
