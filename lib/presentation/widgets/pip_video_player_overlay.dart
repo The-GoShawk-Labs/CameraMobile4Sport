@@ -21,12 +21,16 @@ class PipVideoPlayerOverlay extends StatefulWidget {
   final CourtStatisticianProvider provider;
   final Size viewportSize;
   final String? videoUrl;
+  final double? topOffset;
+  final double? bottomOffset;
 
   const PipVideoPlayerOverlay({
     super.key,
     required this.provider,
     required this.viewportSize,
     this.videoUrl,
+    this.topOffset,
+    this.bottomOffset,
   });
 
   @override
@@ -219,14 +223,16 @@ class _PipVideoPlayerOverlayState extends State<PipVideoPlayerOverlay> {
     final pipSize = sizeState.sizeForOrientation(isPortrait: isPortrait);
     final pipPos = provider.pipPosition;
 
-    // Bezpieczne ograniczenie pozycji w obrębie ekranu z uwzględnieniem SafeArea (wcięcie na aparat, pasek gestów)
+    // Bezpieczne ograniczenie pozycji w obrębie ekranu z uwzględnieniem SafeArea i stref Top/Bottom Bar
+    final effectiveTop = widget.topOffset ?? (isPortrait ? 52.0 : 44.0);
+    final effectiveBottom = widget.bottomOffset ?? (isPortrait ? 60.0 : 54.0);
     final minX = safePadding.left;
-    final minY = safePadding.top;
+    final minY = safePadding.top + effectiveTop;
     final maxX = (widget.viewportSize.width - pipSize.width - safePadding.right).clamp(
       minX,
       widget.viewportSize.width,
     );
-    final maxY = (widget.viewportSize.height - pipSize.height - safePadding.bottom).clamp(
+    final maxY = (widget.viewportSize.height - pipSize.height - safePadding.bottom - effectiveBottom).clamp(
       minY,
       widget.viewportSize.height,
     );

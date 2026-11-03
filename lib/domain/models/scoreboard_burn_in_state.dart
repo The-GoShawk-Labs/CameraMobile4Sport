@@ -130,6 +130,8 @@ class VolleyballScoreboardState {
   final String? teamBShort;
   final bool useShortNames;
   final ScoreboardThemeStyle style;
+  final bool isOverlayVisible;
+  final double scale;
 
   const VolleyballScoreboardState({
     required this.teamA,
@@ -150,6 +152,8 @@ class VolleyballScoreboardState {
     this.teamBShort,
     this.useShortNames = false,
     this.style = ScoreboardThemeStyle.tvProBroadcast,
+    this.isOverlayVisible = true,
+    this.scale = 1.0,
   });
 
   String get teamAShortCode =>
@@ -181,6 +185,8 @@ class VolleyballScoreboardState {
     String? teamBShort,
     bool? useShortNames,
     ScoreboardThemeStyle? style,
+    bool? isOverlayVisible,
+    double? scale,
   }) {
     return VolleyballScoreboardState(
       teamA: teamA ?? this.teamA,
@@ -201,6 +207,8 @@ class VolleyballScoreboardState {
       teamBShort: teamBShort ?? this.teamBShort,
       useShortNames: useShortNames ?? this.useShortNames,
       style: style ?? this.style,
+      isOverlayVisible: isOverlayVisible ?? this.isOverlayVisible,
+      scale: scale ?? this.scale,
     );
   }
 
@@ -213,6 +221,8 @@ class VolleyballScoreboardState {
     String matchClock = '',
     bool useShortNames = false,
     ScoreboardThemeStyle style = ScoreboardThemeStyle.tvProBroadcast,
+    bool isOverlayVisible = true,
+    double scale = 1.0,
   }) {
     String serverStr = 'NONE';
     if (session.currentServer == ServingTeam.teamA) {
@@ -246,6 +256,8 @@ class VolleyballScoreboardState {
       teamBShort: session.teamBShortCode,
       useShortNames: useShortNames,
       style: style,
+      isOverlayVisible: isOverlayVisible,
+      scale: scale,
     );
   }
 
@@ -269,6 +281,8 @@ class VolleyballScoreboardState {
     'matchClock': matchClock,
     'style': style.name,
     'scoreboardStyle': style.name,
+    'isOverlayVisible': isOverlayVisible,
+    'scale': scale,
     if (colorA != null) 'colorA': colorA,
     if (colorB != null) 'colorB': colorB,
   };
@@ -315,6 +329,8 @@ class VolleyballScoreboardState {
       teamBShort: (map['teamBShort'] as String?)?.isNotEmpty == true ? map['teamBShort'] as String : null,
       useShortNames: map['useShortNames'] as bool? ?? false,
       style: themeStyle,
+      isOverlayVisible: map['isOverlayVisible'] as bool? ?? true,
+      scale: (map['scale'] as num?)?.toDouble() ?? 1.0,
     );
   }
 
@@ -339,7 +355,9 @@ class VolleyballScoreboardState {
           teamAShort == other.teamAShort &&
           teamBShort == other.teamBShort &&
           useShortNames == other.useShortNames &&
-          style == other.style;
+          style == other.style &&
+          isOverlayVisible == other.isOverlayVisible &&
+          scale == other.scale;
 
   @override
   int get hashCode => Object.hash(
@@ -361,5 +379,10 @@ class VolleyballScoreboardState {
     teamBShort,
     useShortNames,
     style,
+    isOverlayVisible,
+    scale,
   );
 }
+
+typedef ScoreboardBurnInState = VolleyballScoreboardState;
+

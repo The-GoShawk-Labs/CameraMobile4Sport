@@ -189,6 +189,7 @@ class StreamingService implements IStreamingService {
 
     await _nativeBridge.setScoreboardPosition(config.anchorPosition.name);
     await _nativeBridge.setScoreboardStyle(config.scoreboardStyle.name);
+    await _nativeBridge.setAudioMuted(config.isAudioMuted);
     await _nativeBridge.ensurePreviewTextureId();
 
     final fullRtmpUrl = VideoOverlayBurnerService.buildRtmpEndpoint(
@@ -230,6 +231,8 @@ class StreamingService implements IStreamingService {
     String matchClock = '',
     bool useShortNames = false,
     ScoreboardThemeStyle? style,
+    bool isOverlayVisible = true,
+    double scale = 1.0,
   }) {
     if (matchClock.isNotEmpty) {
       _lastMatchClock = matchClock;
@@ -244,8 +247,23 @@ class StreamingService implements IStreamingService {
       matchClock: matchClock,
       useShortNames: useShortNames,
       style: style ?? _activeConfig.scoreboardStyle,
+      isOverlayVisible: isOverlayVisible,
+      scale: scale,
     );
     _nativeBridge.updateScoreboard(state);
+  }
+
+  void setOverlayVisibility(bool visible) {
+    _nativeBridge.setOverlayVisibility(visible);
+  }
+
+  void setOverlayScale(double scale) {
+    _nativeBridge.setOverlayScale(scale);
+  }
+
+  void setAudioMuted(bool muted) {
+    _activeConfig = _activeConfig.copyWith(isAudioMuted: muted);
+    _nativeBridge.setAudioMuted(muted);
   }
 
   @override

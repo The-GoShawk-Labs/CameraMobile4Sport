@@ -4,8 +4,14 @@ import 'package:provider/provider.dart';
 import 'package:volleylive/core/router/app_router.dart';
 import 'package:volleylive/core/theme/app_theme.dart';
 import 'package:volleylive/domain/models/court_homography.dart';
+import 'package:volleylive/presentation/providers/camera_provider.dart';
 import 'package:volleylive/presentation/providers/court_statistician_provider.dart';
 import 'package:volleylive/presentation/providers/match_provider.dart';
+import 'package:volleylive/presentation/providers/p2p_connection_provider.dart';
+import 'package:volleylive/presentation/providers/streamer_provider.dart';
+import 'package:volleylive/presentation/screens/settings/scoreboard_customizer_modal.dart';
+import 'package:volleylive/presentation/screens/settings/stream_settings_modal.dart';
+import 'package:volleylive/presentation/screens/settings/video_settings_modal.dart';
 import 'package:volleylive/presentation/widgets/court_homography_overlay.dart';
 import 'package:volleylive/presentation/widgets/pip_video_player_overlay.dart';
 import 'package:volleylive/presentation/widgets/tactical_2d_court_view.dart';
@@ -89,10 +95,13 @@ class _StatisticianScreenState extends State<StatisticianScreen> with SingleTick
                     _buildStandardLayout(context, statsProvider, matchProvider),
 
                   // PŁYWAJĄCY ODTWARZACZ WIDEO PiP (POWTÓRKI -5s, -10s, DRAG & DROP)
+                  // Bezpiecznie ograniczony (clamp) pomiędzy Top Barem a dolnym pasem akcji
                   PipVideoPlayerOverlay(
                     key: _pipOverlayKey,
                     provider: statsProvider,
                     viewportSize: screenSize,
+                    topOffset: 48.0,
+                    bottomOffset: statsProvider.isFullScreenCourt ? 54.0 : 130.0,
                   ),
                 ],
               );
@@ -321,6 +330,18 @@ class _StatisticianScreenState extends State<StatisticianScreen> with SingleTick
     CourtStatisticianProvider statsProvider, {
     required bool isFullScreen,
   }) {
+    final p2p = context.watch<P2PConnectionProvider>();
+    final camera = context.watch<CameraProvider>();
+    final streamer = context.watch<StreamerProvider>();
+    final match = context.watch<MatchProvider>();
+    final phoneAStatus = p2p.phoneAStatus;
+    final isRecActive = p2p.isSinglePhoneMode
+        ? camera.isRecording
+        : (phoneAStatus?.isRecording ?? false);
+    final isLiveActive = p2p.isSinglePhoneMode
+        ? streamer.streamingState.name == 'live'
+        : (phoneAStatus?.isStreaming ?? false);
+
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
       color: const Color(0xFF0A0F1A),
@@ -352,8 +373,12 @@ class _StatisticianScreenState extends State<StatisticianScreen> with SingleTick
                   overflow: TextOverflow.ellipsis,
                 ),
                 Text(
-                  'Smartfon Sterujący • ${statsProvider.courtDisplayMode.shortLabel}',
-                  style: const TextStyle(fontSize: 9, color: AppTheme.cyanAccent),
+                  'Smartfon Sterujący • ${statsProvider.courtDisplayMode.shortLabel}${isLiveActive ? " • LIVE" : ""}${isRecActive ? " • REC" : ""}',
+                  style: TextStyle(
+                    fontSize: 9,
+                    color: isLiveActive || isRecActive ? AppTheme.redLive : AppTheme.cyanAccent,
+                    fontWeight: isLiveActive || isRecActive ? FontWeight.bold : FontWeight.normal,
+                  ),
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                 ),
@@ -364,6 +389,34 @@ class _StatisticianScreenState extends State<StatisticianScreen> with SingleTick
           Row(
             mainAxisSize: MainAxisSize.min,
             children: [
+              // Zdalne nagrywanie REC na Phone A (lub lokalnie w Solo)
+              IconButton(
+                padding: const EdgeInsets.all(4),
+                constraints: const BoxConstraints(),
+                icon: Icon(
+                  Icons.fiber_manual_record,
+                  color: isRecActive ? AppTheme.redLive : Colors.white54,
+                  size: 18,
+                ),
+                tooltip: isRecActive ? 'Zatrzymaj nagrywanie REC' : 'Rozpocznij nagrywanie REC',
+                onPressed: () async {
+                  if (!p2p.isSinglePhoneMode) {
+                    await p2p.sendCommandRecording(
+                      action: isRecActive ? 'stop' : 'start',
+                      recordingType: camera.recordingType.name,
+                      storageFolder: camera.settings.storageFolder,
+                      cameraConfig: camera.settings,
+                    );
+                  } else {
+                    await camera.toggleMasterRecording(
+                      p2pProvider: p2p,
+                      matchSession: match.session,
+                    );
+                  }
+                },
+              ),
+              const SizedBox(width: 2),
+
               // Szybki powrót do Kamery
               IconButton(
                 padding: const EdgeInsets.all(4),
@@ -412,7 +465,7 @@ class _StatisticianScreenState extends State<StatisticianScreen> with SingleTick
               ),
               const SizedBox(width: 2),
 
-              // Menu z dodatkowymi opcjami (Obrót, Widok, Heatmapa, Etykiety)
+              // Menu z dodatkowymi opcjami (Obrót, Widok, Heatmapa, Etykiety + Zdalna Kamera/Stream/Tablica)
               PopupMenuButton<String>(
                 padding: EdgeInsets.zero,
                 constraints: const BoxConstraints(),
@@ -431,9 +484,64 @@ class _StatisticianScreenState extends State<StatisticianScreen> with SingleTick
                     statsProvider.toggleHeatmap();
                   } else if (value == 'labels') {
                     statsProvider.toggleGridLabels();
+                  } else if (value == 'video_settings') {
+                    showModalBottomSheet(
+                      context: context,
+                      isScrollControlled: true,
+                      useRootNavigator: true,
+                      backgroundColor: Colors.transparent,
+                      builder: (_) => const VideoSettingsModal(),
+                    );
+                  } else if (value == 'stream_settings') {
+                    showModalBottomSheet(
+                      context: context,
+                      isScrollControlled: true,
+                      useRootNavigator: true,
+                      backgroundColor: Colors.transparent,
+                      builder: (_) => const StreamSettingsModal(),
+                    );
+                  } else if (value == 'scoreboard_studio') {
+                    showModalBottomSheet(
+                      context: context,
+                      isScrollControlled: true,
+                      useRootNavigator: true,
+                      backgroundColor: Colors.transparent,
+                      builder: (_) => const ScoreboardCustomizerModal(),
+                    );
                   }
                 },
                 itemBuilder: (context) => [
+                  const PopupMenuItem(
+                    value: 'video_settings',
+                    child: Row(
+                      children: [
+                        Icon(Icons.video_settings, color: AppTheme.cyanAccent, size: 16),
+                        SizedBox(width: 8),
+                        Text('Ustawienia Kamery i REC (Zdalne)', style: TextStyle(fontSize: 12, color: Colors.white)),
+                      ],
+                    ),
+                  ),
+                  const PopupMenuItem(
+                    value: 'stream_settings',
+                    child: Row(
+                      children: [
+                        Icon(Icons.live_tv, color: AppTheme.redLive, size: 16),
+                        SizedBox(width: 8),
+                        Text('Konfiguracja RTMP / YouTube Live', style: TextStyle(fontSize: 12, color: Colors.white)),
+                      ],
+                    ),
+                  ),
+                  const PopupMenuItem(
+                    value: 'scoreboard_studio',
+                    child: Row(
+                      children: [
+                        Icon(Icons.palette_outlined, color: AppTheme.amberAccent, size: 16),
+                        SizedBox(width: 8),
+                        Text('Scoreboard Studio (Nakładka)', style: TextStyle(fontSize: 12, color: Colors.white)),
+                      ],
+                    ),
+                  ),
+                  const PopupMenuDivider(),
                   PopupMenuItem(
                     value: 'rotate',
                     child: Row(

@@ -7,10 +7,13 @@ import 'package:provider/provider.dart';
 import 'package:volleylive/core/router/app_router.dart';
 import 'package:volleylive/core/services/wakelock_service.dart';
 import 'package:volleylive/core/theme/app_theme.dart';
+import 'package:volleylive/data/models/p2p_message.dart';
 import 'package:volleylive/domain/models/camera_config.dart';
 import 'package:volleylive/domain/models/connection_state.dart';
 import 'package:volleylive/domain/models/match_session.dart';
 import 'package:volleylive/domain/models/recording_result.dart';
+import 'package:volleylive/domain/models/scoreboard_burn_in_state.dart';
+import 'package:volleylive/domain/models/streaming_config.dart';
 import 'package:volleylive/domain/services/native_stream_burner_bridge.dart';
 import 'package:volleylive/presentation/providers/camera_provider.dart';
 import 'package:volleylive/presentation/providers/match_provider.dart';
@@ -43,7 +46,12 @@ class _PhoneACameraScreenState extends State<PhoneACameraScreen> {
   Timer? _focusIndicatorTimer;
 
   VoidCallback? _p2pListener;
+  VoidCallback? _statusSyncListener;
+  StreamSubscription<P2PMessage>? _remoteCommandSub;
+  Timer? _nativeP2pPreviewTimer;
+  bool _isCapturingNativeFrame = false;
   String? _lastBurnedSignature;
+  String? _lastStatusSyncSignature;
 
   @override
   void initState() {
@@ -90,6 +98,21 @@ class _PhoneACameraScreenState extends State<PhoneACameraScreen> {
         }
       }
 
+      // Nasłuch zdalnych komend sterujących z Phone B (Hub Wykonawczy)
+      _remoteCommandSub?.cancel();
+      _remoteCommandSub = p2p.remoteCommandsStream.listen((msg) {
+        if (!mounted) return;
+        unawaited(_handleRemoteCommand(msg));
+      });
+
+      // Zwrotna synchronizacja telemetrii i statusu Phone A -> Phone B
+      _statusSyncListener = () {
+        if (!mounted) return;
+        _emitPhoneAStatusSync();
+      };
+      camera.addListener(_statusSyncListener!);
+      streamer.addListener(_statusSyncListener!);
+
       // Reaktywny nasłuch na wypadek późniejszego nawiązania połączenia przez P2P
       _p2pListener = () {
         if (!mounted) return;
@@ -107,9 +130,34 @@ class _PhoneACameraScreenState extends State<PhoneACameraScreen> {
             !currentCamera.isLiveTransmitting) {
           debugPrint('[PhoneACameraScreen] Dynamic P2P connection detected. Auto-starting live transmission...');
           currentCamera.startLiveTransmission(p2pProvider: currentP2p);
+          _emitPhoneAStatusSync(force: true);
         }
       };
       p2p.addListener(_p2pListener!);
+      _emitPhoneAStatusSync(force: true);
+
+      // Pętla podglądu P2P podczas aktywnego natywnego streamingu/nagrywania RootEncoder
+      _nativeP2pPreviewTimer?.cancel();
+      _nativeP2pPreviewTimer = Timer.periodic(const Duration(milliseconds: 90), (_) async {
+        if (!mounted || _isCapturingNativeFrame) return;
+        final bridge = NativeStreamBurnerBridge();
+        if (!bridge.isStreaming && !bridge.isRecording) return;
+        final currentP2p = context.read<P2PConnectionProvider>();
+        if (currentP2p.isSinglePhoneMode ||
+            currentP2p.connectionState != CameraConnectionState.connected) {
+          return;
+        }
+        _isCapturingNativeFrame = true;
+        try {
+          final jpeg = await bridge.capturePreviewJpeg(quality: 55, maxWidth: 854);
+          if (jpeg != null && jpeg.isNotEmpty && mounted) {
+            currentP2p.broadcastVideoFrame(jpeg);
+          }
+        } catch (_) {
+        } finally {
+          _isCapturingNativeFrame = false;
+        }
+      });
     });
   }
 
@@ -117,12 +165,266 @@ class _PhoneACameraScreenState extends State<PhoneACameraScreen> {
   void dispose() {
     WakelockService.disable();
     _focusIndicatorTimer?.cancel();
+    _nativeP2pPreviewTimer?.cancel();
+    _remoteCommandSub?.cancel();
+    if (_statusSyncListener != null) {
+      try {
+        context.read<CameraProvider>().removeListener(_statusSyncListener!);
+      } catch (_) {}
+      try {
+        context.read<StreamerProvider>().removeListener(_statusSyncListener!);
+      } catch (_) {}
+    }
     if (_p2pListener != null) {
       try {
         context.read<P2PConnectionProvider>().removeListener(_p2pListener!);
       } catch (_) {}
     }
     super.dispose();
+  }
+
+  void _emitPhoneAStatusSync({bool force = false, String? overrideError}) {
+    if (!mounted) return;
+    final p2p = context.read<P2PConnectionProvider>();
+    if (p2p.isSinglePhoneMode || p2p.connectionState != CameraConnectionState.connected) {
+      return;
+    }
+    final camera = context.read<CameraProvider>();
+    final streamer = context.read<StreamerProvider>();
+    final isRecording = camera.recordingState == RecordingState.recording;
+    final isStreaming =
+        streamer.streamingState == StreamingState.live ||
+        streamer.streamingState == StreamingState.connecting ||
+        streamer.streamingState == StreamingState.reconnecting ||
+        NativeStreamBurnerBridge().isStreaming;
+    final recSec = camera.masterRecDuration.inSeconds;
+    final bitrateKbps = streamer.currentBitrateKbps;
+    final fps = streamer.currentFps > 0 ? streamer.currentFps : streamer.config.fps;
+    final errorMsg = overrideError ??
+        (streamer.streamingState == StreamingState.failed
+            ? streamer.streamingErrorMessage
+            : (camera.recordingState == RecordingState.failed
+                ? camera.recordingErrorMessage
+                : null));
+
+    final sig = '$isRecording:$isStreaming:$recSec:$bitrateKbps:$fps:${streamer.isOverlayVisible}:${errorMsg ?? ""}';
+    if (!force && _lastStatusSyncSignature == sig) return;
+    _lastStatusSyncSignature = sig;
+
+    unawaited(
+      p2p.sendPhoneAStatusSync(
+        PhoneAStatusSyncPayload(
+          isRecording: isRecording,
+          isStreaming: isStreaming,
+          recordingDurationSeconds: recSec,
+          streamBitrateKbps: bitrateKbps,
+          streamFps: fps,
+          isOverlayVisible: streamer.isOverlayVisible,
+          errorMessage: errorMsg,
+          batteryLevel: camera.batteryLevel,
+        ),
+      ),
+    );
+  }
+
+  Future<void> _handleRemoteCommand(P2PMessage message) async {
+    if (!mounted) return;
+    final camera = context.read<CameraProvider>();
+    final streamer = context.read<StreamerProvider>();
+    final match = context.read<MatchProvider>();
+    final p2p = context.read<P2PConnectionProvider>();
+
+    try {
+      switch (message.type) {
+        case P2PMessageType.updateCameraConfig:
+          final remoteConfig = CameraSettings.fromMap(message.payload);
+          final switchLensDir = message.payload['switchLensDirection'] == true;
+          final torchOn = message.payload['torchOn'] as bool?;
+          await camera.applyRemoteCameraConfig(
+            remoteConfig,
+            switchLensDirection: switchLensDir,
+            torchOn: torchOn,
+            p2pProvider: p2p,
+          );
+          _emitPhoneAStatusSync(force: true);
+          break;
+
+        case P2PMessageType.cameraControl:
+          if (message.payload['switchCamera'] == true) {
+            await camera.switchCamera();
+          }
+          if (message.payload['toggleTorch'] == true) {
+            await camera.toggleTorch();
+          }
+          final zoom = (message.payload['zoom'] as num?)?.toDouble();
+          if (zoom != null) {
+            await camera.setZoom(zoom);
+          }
+          final exposure = (message.payload['exposureOffset'] as num?)?.toDouble();
+          if (exposure != null) {
+            await camera.setExposureOffset(exposure);
+          }
+          final lensStr = message.payload['lens'] as String?;
+          if (lensStr != null) {
+            final lens = CameraLens.values.firstWhere(
+              (l) => l.name == lensStr,
+              orElse: () => camera.settings.lens,
+            );
+            await camera.setLens(lens);
+          }
+          _emitPhoneAStatusSync(force: true);
+          break;
+
+        case P2PMessageType.commandRecording:
+        case P2PMessageType.recorderControl:
+          final action = (message.payload['action'] as String? ?? 'toggle').toLowerCase();
+          if (message.payload['cameraConfig'] is Map) {
+            final cfg = CameraSettings.fromMap(
+              Map<String, dynamic>.from(message.payload['cameraConfig'] as Map),
+            );
+            await camera.applyRemoteCameraConfig(cfg, p2pProvider: p2p);
+          }
+          final folder = message.payload['storageFolder'] as String?;
+          if (folder != null && folder.trim().isNotEmpty) {
+            await camera.setStorageFolder(folder);
+          }
+          final recTypeName = message.payload['recordingType'] as String?;
+          final resolvedType = recTypeName != null
+              ? RecordingType.values.firstWhere(
+                  (t) => t.name == recTypeName,
+                  orElse: () => RecordingType.programWithScoreboard,
+                )
+              : camera.recordingType;
+          camera.setRecordingType(resolvedType);
+
+          final isCurrentlyRecording = camera.recordingState == RecordingState.recording;
+          if ((action == 'start' && !isCurrentlyRecording) ||
+              (action == 'stop' && isCurrentlyRecording) ||
+              action == 'toggle') {
+            if (!mounted) return;
+            final currentOrientation =
+                MediaQuery.of(context).orientation == Orientation.landscape
+                ? DeviceOrientation.landscapeLeft
+                : DeviceOrientation.portraitUp;
+            await camera.toggleMasterRecording(
+              p2pProvider: p2p,
+              deviceOrientation: currentOrientation,
+              matchSession: match.session,
+              recordingType: resolvedType,
+              scoreboardStyle: streamer.scoreboardStyle,
+            );
+          }
+          _emitPhoneAStatusSync(force: true);
+          break;
+
+        case P2PMessageType.updateStreamConfig:
+          final remoteStreamCfg = StreamConfig.fromMap(message.payload);
+          streamer.updateStreamConfig(remoteStreamCfg);
+          if (remoteStreamCfg.streamKey.trim().isNotEmpty) {
+            await streamer.saveStreamKey(remoteStreamCfg.streamKey.trim());
+          }
+          _emitPhoneAStatusSync(force: true);
+          break;
+
+        case P2PMessageType.commandStream:
+          final action = (message.payload['action'] as String? ?? 'toggle').toLowerCase();
+          if (message.payload['config'] is Map) {
+            final cfg = StreamConfig.fromMap(
+              Map<String, dynamic>.from(message.payload['config'] as Map),
+            );
+            streamer.updateStreamConfig(cfg);
+            if (cfg.streamKey.trim().isNotEmpty) {
+              await streamer.saveStreamKey(cfg.streamKey.trim());
+            }
+          }
+
+          final isLive =
+              streamer.streamingState == StreamingState.live ||
+              streamer.streamingState == StreamingState.connecting ||
+              streamer.streamingState == StreamingState.reconnecting ||
+              NativeStreamBurnerBridge().isStreaming;
+
+          if ((action == 'start' && !isLive) || (action == 'toggle' && !isLive)) {
+            await streamer.ensurePreviewTextureId();
+            await streamer.updateStreamOrientation(isPortrait: false);
+            if (camera.isCameraInitialized) {
+              await camera.releaseCameraForExternalStreamer();
+            }
+            final started = await streamer.toggleLiveStream(
+              matchSession: match.session,
+              isPortrait: false,
+            );
+            if (!started) {
+              if (!camera.isCameraInitialized && !camera.isSimulationMode) {
+                await camera.initializeCamera();
+              }
+              if (!camera.isLiveTransmitting) {
+                await camera.startLiveTransmission(p2pProvider: p2p);
+              }
+            }
+          } else if ((action == 'stop' && isLive) || (action == 'toggle' && isLive)) {
+            await streamer.toggleLiveStream(
+              matchSession: match.session,
+              isPortrait: false,
+            );
+            if (!camera.isCameraInitialized && !camera.isSimulationMode) {
+              await camera.initializeCamera();
+            }
+            if (!camera.isLiveTransmitting) {
+              await camera.startLiveTransmission(p2pProvider: p2p);
+            }
+          }
+          _emitPhoneAStatusSync(force: true);
+          break;
+
+        case P2PMessageType.updateOverlayConfig:
+          final overlayState = ScoreboardBurnInState.fromMap(message.payload);
+          final useAcronyms = message.payload['useThreeLetterAcronyms'] as bool?;
+          final showServe = message.payload['showServeIndicator'] as bool?;
+          final showTimeout = message.payload['showTimeoutCountdown'] as bool?;
+
+          match.updateTeamsInfo(
+            teamA: overlayState.teamA,
+            teamB: overlayState.teamB,
+            teamAShort: overlayState.teamAShort,
+            teamBShort: overlayState.teamBShort,
+          );
+          if (overlayState.colorA != null || overlayState.colorB != null) {
+            match.updateTeamColors(
+              colorA: overlayState.colorA != null
+                  ? Color(overlayState.colorA!)
+                  : match.session.teamAColor,
+              colorB: overlayState.colorB != null
+                  ? Color(overlayState.colorB!)
+                  : match.session.teamBColor,
+            );
+          }
+          streamer.applyRemoteOverlayConfig(
+            overlayState,
+            useThreeLetterAcronyms: useAcronyms,
+            showServeIndicator: showServe,
+            showTimeoutCountdown: showTimeout,
+          );
+          unawaited(
+            ScoreboardWidgetBurner.ensureOverlayImageOnDisk(
+              session: match.session,
+              style: streamer.scoreboardStyle,
+            ),
+          );
+          if (!NativeStreamBurnerBridge().isStreaming &&
+              !NativeStreamBurnerBridge().isRecording) {
+            unawaited(_scoreboardBurner.captureAndPush(force: true));
+          }
+          _emitPhoneAStatusSync(force: true);
+          break;
+
+        default:
+          break;
+      }
+    } catch (e) {
+      debugPrint('[PhoneACameraScreen] Error executing remote P2P command ${message.type}: $e');
+      _emitPhoneAStatusSync(force: true, overrideError: 'Błąd wykonania komendy zdalnej: $e');
+    }
   }
 
   void _handleTapToFocus(TapUpDetails details, Size screenSize, CameraProvider camera) {
@@ -160,13 +462,12 @@ class _PhoneACameraScreenState extends State<PhoneACameraScreen> {
     final streamer = context.read<StreamerProvider>();
     final match = context.read<MatchProvider>();
     const isPortrait = false; // Wymuszenie orientacji poziomej (16:9 Landscape) dla strumienia RTMP
-    final isRtmpConfigured = streamer.config.serverUrl.trim().isNotEmpty;
     final isLive =
         streamer.streamingState == StreamingState.live ||
         streamer.streamingState == StreamingState.connecting ||
         streamer.streamingState == StreamingState.reconnecting;
 
-    if (p2p.isSinglePhoneMode || isRtmpConfigured || isLive) {
+    if (p2p.isSinglePhoneMode || isLive) {
       if (isLive) {
         await streamer.toggleLiveStream(
           matchSession: match.session,
@@ -174,6 +475,9 @@ class _PhoneACameraScreenState extends State<PhoneACameraScreen> {
         );
         if (!camera.isCameraInitialized && !camera.isSimulationMode) {
           await camera.initializeCamera();
+        }
+        if (!p2p.isSinglePhoneMode && !camera.isLiveTransmitting) {
+          await camera.startLiveTransmission(p2pProvider: p2p);
         }
         return;
       }
@@ -600,13 +904,142 @@ class _PhoneACameraScreenState extends State<PhoneACameraScreen> {
                   isLocked: camera.settings.isFocusLocked,
                 ),
 
-              // 3. PASEK STANU AWARYJNEGO RECOVERY BANNER (TYLKO GDY PRÓBUJE WZNOWIĆ POŁĄCZENIE Z DRUGIM TELEFONEM)
-              if (camera.connectionState == CameraConnectionState.reconnecting)
+              // DEDYKOWANY WIDGET WYPALANIA DO STRUMIENIA WIDEO (NATIVE STREAM BURNER)
+              // Karta tablicy wynikowej o proporcjach ~2.8:1 renderowana do tekstury OpenGL
+              Positioned(
+                left: 0,
+                top: 0,
+                child: Opacity(
+                  opacity: 0.001,
+                  child: IgnorePointer(
+                    child: RepaintBoundary(
+                      key: _scoreboardBurnerKey,
+                      child: ScoreboardOverlay(
+                        session: match.session,
+                        style: streamer.scoreboardStyle,
+                        isStandaloneCard: true,
+                        isTimeoutActive: match.isTimeoutActive,
+                        timeoutSeconds: match.timeoutSecondsRemaining,
+                        timeoutTeam: match.timeoutCallingTeam,
+                        showServeIndicator: streamer.showServeIndicator,
+                        activeSpecialEvent: match.activeSpecialEvent,
+                        matchDuration: match.matchDuration,
+                        useThreeLetterAcronyms: streamer.useThreeLetterAcronyms,
+                        animate: false,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+
+              // =============================================================
+              // WARSTWA 1: TABLICA WYNIKOWA OVERLAY NA ŻYWO (Z DYNAMICZNYM TOP OFFSETEM)
+              // =============================================================
+              // Dokładnie dopasowana do aktywnego płótna wideo (16:9 lub 9:16),
+              // przesunięta poniżej Top Bara (topOffset), by nigdy nie nachodziła na menu.
+              if (camera.settings.isHudVisible && streamer.isOverlayVisible)
+                Positioned.fill(
+                  child: IgnorePointer(
+                    child: ScoreboardOverlay(
+                      session: match.session,
+                      style: streamer.scoreboardStyle,
+                      anchorPosition: streamer.scoreboardAnchorPosition,
+                      targetAspectRatio: _resolveCameraAspectRatio(
+                        camera,
+                        isLandscape,
+                      ),
+                      isTimeoutActive: match.isTimeoutActive,
+                      timeoutSeconds: match.timeoutSecondsRemaining,
+                      timeoutTeam: match.timeoutCallingTeam,
+                      showServeIndicator: streamer.showServeIndicator,
+                      activeSpecialEvent: match.activeSpecialEvent,
+                      matchDuration: match.matchDuration,
+                      useThreeLetterAcronyms: streamer.useThreeLetterAcronyms,
+                      topOffset: isLandscape ? 54.0 : 88.0,
+                    ),
+                  ),
+                ),
+
+              // =============================================================
+              // WARSTWA 2: ELEMENTY ŚRODKOWEJ STREFY (WATERMARK + KONTROLKI KCIUKA SOLO)
+              // =============================================================
+              // Dyskretny watermark marki (CameraMobile4Sport • GoGoShawk)
+              Positioned(
+                bottom: isLandscape ? 58 : 120,
+                left: 16,
+                child: SafeArea(
+                  top: false,
+                  bottom: false,
+                  child: IgnorePointer(
+                    child: Opacity(
+                      opacity: 0.82,
+                      child: SvgPicture.asset(
+                        'assets/icons/camera_overlay_badge.svg',
+                        width: isLandscape ? 170 : 150,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+
+              // Tryb Solo: Minimalistyczna nakładka HUD punktacji w strefach kciuka
+              if (camera.settings.isHudVisible &&
+                  (p2p.currentRole == DeviceRole.singlePhoneAllInOne ||
+                      camera.connectionState != CameraConnectionState.connected))
+                _buildSoloScoreHudOverlay(context, match, isLandscape),
+
+              // =============================================================
+              // WARSTWA 3: GŁÓWNY SZKIELET HUD (TOP BAR + BOCZNE KONTROLKI + DOLNE MENU)
+              // =============================================================
+              // 3A. GÓRNY PAS HUD TELEMETRII (SYSTEM MENU, TRYBY, STATUSY, BITRATE, FPS, BATERIA)
+              if (camera.settings.isHudVisible)
                 Positioned(
-                  top: isLandscape ? 48 : 84,
+                  top: 0,
                   left: 0,
                   right: 0,
                   child: SafeArea(
+                    bottom: false,
+                    left: true,
+                    right: true,
+                    child: _buildTopTelemetryBar(camera, isLandscape),
+                  ),
+                ),
+
+              // 3B. BOCZNY PANEL STEROWANIA KAMERĄ (ZOOM, EV, FOCUS, CZYSTY KADR)
+              // Odseparowany bezpiecznymi marginesami pionowymi od Top Bara i Bottom Bara.
+              CameraControlsOverlay(
+                camera: camera,
+                isLandscape: isLandscape,
+                topOffset: isLandscape ? 54.0 : 88.0,
+                bottomOffset: isLandscape ? 58.0 : 120.0,
+              ),
+
+              // 3C. DOLNY PASEK STEROWANIA I PRZYCISKI TRANSMISJI / REC
+              if (camera.settings.isHudVisible)
+                Positioned(
+                  bottom: 0,
+                  left: 0,
+                  right: 0,
+                  child: SafeArea(
+                    top: false,
+                    left: true,
+                    right: true,
+                    child: _buildBottomControlBar(context, camera, streamer, isLandscape),
+                  ),
+                ),
+
+              // =============================================================
+              // WARSTWA 4: BANERY ALARMOWE I INFORMACYJNE (NAJWYŻSZY PRIORYTET WIDOCZNOŚCI)
+              // =============================================================
+              if (camera.connectionState == CameraConnectionState.reconnecting)
+                Positioned(
+                  top: isLandscape ? 52 : 88,
+                  left: 0,
+                  right: 0,
+                  child: SafeArea(
+                    bottom: false,
+                    left: true,
+                    right: true,
                     child: RecoveryBanner(
                       connectionState: camera.connectionState,
                       isMasterRecordingActive: camera.recordingState == RecordingState.recording,
@@ -615,13 +1048,15 @@ class _PhoneACameraScreenState extends State<PhoneACameraScreen> {
                   ),
                 ),
 
-              // 3b. BANER INFORMACYJNY DLA TRYBU SOLO (EKRAN PHONE A JEST DLA DUAL)
               if (p2p.isSinglePhoneMode)
                 Positioned(
-                  top: isLandscape ? 48 : 84,
+                  top: isLandscape ? 52 : 88,
                   left: 16,
                   right: 16,
                   child: SafeArea(
+                    bottom: false,
+                    left: true,
+                    right: true,
                     child: Container(
                       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
                       decoration: BoxDecoration(
@@ -654,168 +1089,6 @@ class _PhoneACameraScreenState extends State<PhoneACameraScreen> {
                         ],
                       ),
                     ),
-                  ),
-                ),
-
-              // 4. GÓRNY HUD TELEMETRII (WIDOCZNY GDY HUD JEST AKTYWNY)
-              if (camera.settings.isHudVisible)
-                Positioned(
-                  top: 0,
-                  left: 0,
-                  right: 0,
-                  child: SafeArea(
-                    child: _buildTopTelemetryBar(camera, isLandscape),
-                  ),
-                ),
-
-              // DEDYKOWANY WIDGET WYPALANIA DO STRUMIENIA WIDEO (NATIVE STREAM BURNER)
-              // Karta tablicy wynikowej o proporcjach ~2.8:1 renderowana do tekstury OpenGL
-              Positioned(
-                left: 0,
-                top: 0,
-                child: Opacity(
-                  opacity: 0.001,
-                  child: IgnorePointer(
-                    child: RepaintBoundary(
-                      key: _scoreboardBurnerKey,
-                      child: ScoreboardOverlay(
-                        session: match.session,
-                        style: streamer.scoreboardStyle,
-                        isStandaloneCard: true,
-                        isTimeoutActive: match.isTimeoutActive,
-                        timeoutSeconds: match.timeoutSecondsRemaining,
-                        timeoutTeam: match.timeoutCallingTeam,
-                        showServeIndicator: streamer.showServeIndicator,
-                        activeSpecialEvent: match.activeSpecialEvent,
-                        matchDuration: match.matchDuration,
-                        useThreeLetterAcronyms: streamer.useThreeLetterAcronyms,
-                        animate: false,
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-
-              // 5. TABLICA WYNIKOWA OVERLAY NA ŻYWO NA EKRANIE OPERATORA
-              // Dokładnie dopasowana do aktywnego płótna wideo (16:9 lub 9:16)
-              if (camera.settings.isHudVisible)
-                Positioned.fill(
-                  child: IgnorePointer(
-                    child: ScoreboardOverlay(
-                      session: match.session,
-                      style: streamer.scoreboardStyle,
-                      anchorPosition: streamer.scoreboardAnchorPosition,
-                      targetAspectRatio: _resolveCameraAspectRatio(
-                        camera,
-                        isLandscape,
-                      ),
-                      isTimeoutActive: match.isTimeoutActive,
-                      timeoutSeconds: match.timeoutSecondsRemaining,
-                      timeoutTeam: match.timeoutCallingTeam,
-                      showServeIndicator: streamer.showServeIndicator,
-                      activeSpecialEvent: match.activeSpecialEvent,
-                      matchDuration: match.matchDuration,
-                      useThreeLetterAcronyms: streamer.useThreeLetterAcronyms,
-                    ),
-                  ),
-                ),
-
-              // DYSKRETNY WATERMARK / BADGE MARKI (CameraMobile4Sport • GoGoShawk)
-              Positioned(
-                bottom: isLandscape ? 16 : 88,
-                left: 16,
-                child: SafeArea(
-                  child: IgnorePointer(
-                    child: Opacity(
-                      opacity: 0.82,
-                      child: SvgPicture.asset(
-                        'assets/icons/camera_overlay_badge.svg',
-                        width: isLandscape ? 170 : 150,
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-
-              // 6. KONTROLKI STEROWANIA KAMERĄ (ZOOM, EV, FOCUS, CZYSTY KADR)
-              CameraControlsOverlay(
-                camera: camera,
-                isLandscape: isLandscape,
-              ),
-
-              // 6B. TRYB SOLO: MINIMALISTYCZNA NAKŁADKA HUD PUNKTACJI W STREFACH KCIUKA
-              // (Swipe UP = +1 pkt, Swipe DOWN = -1 pkt, Tap = +1 pkt; środek kadru wolny dla Tap-to-Focus)
-              if (camera.settings.isHudVisible &&
-                  (p2p.currentRole == DeviceRole.singlePhoneAllInOne ||
-                      camera.connectionState != CameraConnectionState.connected))
-                _buildSoloScoreHudOverlay(context, match, isLandscape),
-
-              // 6C. PŁYWAJĄCY PRZYCISK: EDYTUJ STYL TABLICY (NA WIERZCHU WARSTW KONTROLEK)
-              if (camera.settings.isHudVisible)
-                Positioned(
-                  top: isLandscape ? 48 : 92,
-                  left: 0,
-                  right: 0,
-                  child: Center(
-                    child: Material(
-                      color: Colors.transparent,
-                      child: InkWell(
-                        onTap: () {
-                          HapticFeedback.selectionClick();
-                          showModalBottomSheet(
-                            context: context,
-                            isScrollControlled: true,
-                            useRootNavigator: true,
-                            backgroundColor: Colors.transparent,
-                            builder: (_) => const ScoreboardCustomizerModal(),
-                          );
-                        },
-                        borderRadius: BorderRadius.circular(20),
-                        child: Container(
-                          constraints: const BoxConstraints(minHeight: 38),
-                          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
-                          decoration: BoxDecoration(
-                            color: Colors.black.withValues(alpha: 0.72),
-                            borderRadius: BorderRadius.circular(20),
-                            border: Border.all(color: AppTheme.cyanAccent.withValues(alpha: 0.5), width: 1),
-                            boxShadow: const [
-                              BoxShadow(
-                                color: Colors.black45,
-                                blurRadius: 8,
-                                offset: Offset(0, 2),
-                              ),
-                            ],
-                          ),
-                          child: const Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Icon(Icons.palette_outlined, size: 15, color: AppTheme.cyanAccent),
-                              SizedBox(width: 6),
-                              Text(
-                                'Tablica Studio',
-                                style: TextStyle(
-                                  color: Colors.white,
-                                  fontSize: 12,
-                                  fontWeight: FontWeight.bold,
-                                  letterSpacing: 0.4,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-
-              // 7. DOLNY PASEK STEROWANIA I PRZYCISK TRANSMISJI
-              if (camera.settings.isHudVisible)
-                Positioned(
-                  bottom: 0,
-                  left: 0,
-                  right: 0,
-                  child: SafeArea(
-                    child: _buildBottomControlBar(context, camera, streamer, isLandscape),
                   ),
                 ),
 

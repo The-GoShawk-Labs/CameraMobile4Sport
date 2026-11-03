@@ -441,8 +441,7 @@ class CameraProvider extends ChangeNotifier {
 
     // Uruchom jako host dla sesji P2P TYLKO wtedy, gdy urządzenie nie łączy się ani nie jest już połączone jako klient
     if (!p2pProvider.isHost &&
-        p2pProvider.currentRole != DeviceRole.cameraPhoneA &&
-        p2pProvider.connectionState != CameraConnectionState.connected) {
+        p2pProvider.connectionState == CameraConnectionState.disconnected) {
       await p2pProvider.hostSession(
         pairingCode: _pairedHostCode.isNotEmpty ? _pairedHostCode : 'VL-8492',
         role: DeviceRole.cameraPhoneA,
@@ -521,14 +520,13 @@ class CameraProvider extends ChangeNotifier {
         int frameCounter = 0;
         debugPrint(
           '[CameraProvider] Image stream loop started (fps=${_settings.fps.fps}, '
-          'quality=${_isLiveTransmitting ? 82 : 88})',
+          'quality=${_isLiveTransmitting ? 62 : 75})',
         );
         controller.startImageStream((CameraImage image) async {
           if (!_isLiveTransmitting && !_isProgramPreviewCaptureEnabled) return;
 
           final now = DateTime.now().millisecondsSinceEpoch;
-          // Płynny interwał klatek ~20-22 FPS (min. 45 ms), chroniący kanał komunikacji przed zatkaniem bufora
-          const minFrameIntervalMs = 45;
+          const minFrameIntervalMs = 35;
           if (now - _lastFrameTimestamp < minFrameIntervalMs) return;
           if (_isConvertingFrame) return;
 
@@ -538,7 +536,7 @@ class CameraProvider extends ChangeNotifier {
           try {
             final jpeg = await CameraFrameConverter.convertYuvToJpeg(
               image,
-              quality: _isLiveTransmitting ? 82 : 88,
+              quality: _isLiveTransmitting ? 62 : 75,
             );
             if (jpeg != null) {
               frameCounter++;
@@ -757,20 +755,28 @@ class CameraProvider extends ChangeNotifier {
   }
 
   Future<void> toggleTorch() async {
+    final nextState = !_isTorchOn;
+    _isTorchOn = nextState;
+    notifyListeners();
+    final nativeBridge = NativeStreamBurnerBridge();
+    if (nativeBridge.isStreaming || nativeBridge.isRecording) {
+      await nativeBridge.setTorch(nextState);
+      return;
+    }
     final controller = _cameraController;
     if (controller == null || !controller.value.isInitialized) return;
     try {
-      final nextState = !_isTorchOn;
       await controller.setFlashMode(nextState ? FlashMode.torch : FlashMode.off);
-      _isTorchOn = nextState;
-      notifyListeners();
     } catch (_) {}
   }
 
   Future<void> setZoom(double zoom) async {
     final clamped = zoom.clamp(_settings.minZoomLevel, _settings.maxZoomLevel);
     _settings = _settings.copyWith(zoom: clamped);
-    if (_cameraController != null && _cameraController!.value.isInitialized) {
+    final nativeBridge = NativeStreamBurnerBridge();
+    if (nativeBridge.isStreaming || nativeBridge.isRecording) {
+      unawaited(nativeBridge.setZoom(clamped));
+    } else if (_cameraController != null && _cameraController!.value.isInitialized) {
       try {
         await _cameraController!.setZoomLevel(clamped);
       } catch (_) {}
@@ -898,6 +904,115 @@ class CameraProvider extends ChangeNotifier {
 
   void updateSettings(CameraSettings newSettings) {
     _settings = newSettings;
+    notifyListeners();
+  }
+
+  /// Aplikuje zdalną konfigurację kamery odebraną przez P2P z Phone B
+  Future<void> applyRemoteCameraConfig(
+    CameraSettings remoteConfig, {
+    bool switchLensDirection = false,
+    bool? torchOn,
+    P2PConnectionProvider? p2pProvider,
+  }) async {
+    final prevResolution = _settings.resolution;
+    final prevFps = _settings.fps;
+    final prevMic = _settings.isMicrophoneEnabled;
+
+    _settings = _settings.copyWith(
+      resolution: remoteConfig.resolution,
+      fps: remoteConfig.fps,
+      bitrateMbps: remoteConfig.bitrateMbps,
+      lens: remoteConfig.lens,
+      zoom: remoteConfig.zoom.clamp(
+        _settings.minZoomLevel,
+        _settings.maxZoomLevel,
+      ),
+      exposureOffset: remoteConfig.exposureOffset.clamp(
+        _settings.minExposureOffset,
+        _settings.maxExposureOffset,
+      ),
+      isExposureLocked: remoteConfig.isExposureLocked,
+      isFocusLocked: remoteConfig.isFocusLocked,
+      isManualFocusMode: remoteConfig.isManualFocusMode,
+      focusPoint: remoteConfig.focusPoint,
+      exposurePoint: remoteConfig.exposurePoint,
+      isStabilizationEnabled: remoteConfig.isStabilizationEnabled,
+      isMicrophoneEnabled: remoteConfig.isMicrophoneEnabled,
+      isHudVisible: remoteConfig.isHudVisible,
+      storageFolder: remoteConfig.storageFolder.trim().isNotEmpty
+          ? VideoStorageService.sanitizeFolderName(remoteConfig.storageFolder)
+          : _settings.storageFolder,
+    );
+
+    if (switchLensDirection) {
+      final nativeBridge = NativeStreamBurnerBridge();
+      if (nativeBridge.isStreaming || nativeBridge.isRecording) {
+        await nativeBridge.switchCamera();
+      } else {
+        await switchCamera();
+      }
+    }
+
+    final needsSessionReinit =
+        !isRecording &&
+        (prevResolution != _settings.resolution ||
+            prevFps != _settings.fps ||
+            prevMic != _settings.isMicrophoneEnabled);
+
+    if (needsSessionReinit) {
+      await prepareCameraForRecording(
+        p2pProvider: p2pProvider ?? _activeP2pProvider,
+      );
+    }
+
+    final nativeBridge = NativeStreamBurnerBridge();
+    if (nativeBridge.isStreaming || nativeBridge.isRecording) {
+      unawaited(nativeBridge.setZoom(_settings.zoom));
+      if (torchOn != null && torchOn != _isTorchOn) {
+        _isTorchOn = torchOn;
+        unawaited(nativeBridge.setTorch(torchOn));
+      }
+    }
+
+    final controller = _cameraController;
+    if (controller != null && controller.value.isInitialized) {
+      try {
+        await controller.setZoomLevel(_settings.zoom);
+      } catch (_) {}
+      try {
+        await controller.setExposureOffset(_settings.exposureOffset);
+      } catch (_) {}
+      try {
+        await controller.setExposureMode(
+          _settings.isExposureLocked ? ExposureMode.locked : ExposureMode.auto,
+        );
+      } catch (_) {}
+      try {
+        await controller.setFocusMode(
+          _settings.isFocusLocked ? FocusMode.locked : FocusMode.auto,
+        );
+      } catch (_) {}
+      if (_settings.focusPoint != null) {
+        try {
+          await controller.setFocusPoint(_settings.focusPoint);
+        } catch (_) {}
+      }
+      if (_settings.exposurePoint != null) {
+        try {
+          await controller.setExposurePoint(_settings.exposurePoint);
+        } catch (_) {}
+      }
+      if (torchOn != null && torchOn != _isTorchOn) {
+        try {
+          await controller.setFlashMode(
+            torchOn ? FlashMode.torch : FlashMode.off,
+          );
+          _isTorchOn = torchOn;
+        } catch (_) {}
+      }
+    } else if (torchOn != null) {
+      _isTorchOn = torchOn;
+    }
     notifyListeners();
   }
 

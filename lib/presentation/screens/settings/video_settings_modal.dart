@@ -1,18 +1,36 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:volleylive/core/theme/app_theme.dart';
 import 'package:volleylive/domain/models/camera_config.dart';
 import 'package:volleylive/domain/models/recording_result.dart';
 import 'package:volleylive/presentation/providers/camera_provider.dart';
+import 'package:volleylive/presentation/providers/p2p_connection_provider.dart';
 import 'package:volleylive/presentation/screens/settings/storage_folder_picker_modal.dart';
 import 'package:volleylive/presentation/screens/settings/stream_settings_modal.dart';
 
 class VideoSettingsModal extends StatelessWidget {
   const VideoSettingsModal({super.key});
 
+  void _syncToPhoneA(
+    P2PConnectionProvider p2p,
+    CameraProvider camera, {
+    bool switchLensDirection = false,
+  }) {
+    if (!p2p.isSinglePhoneMode) {
+      unawaited(
+        p2p.sendUpdateCameraConfig(
+          camera.settings,
+          switchLensDirection: switchLensDirection,
+        ),
+      );
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final camera = context.watch<CameraProvider>();
+    final p2p = context.watch<P2PConnectionProvider>();
     final settings = camera.settings;
 
     return Container(
@@ -264,7 +282,10 @@ class VideoSettingsModal extends StatelessWidget {
                             child: Padding(
                               padding: const EdgeInsets.symmetric(horizontal: 4),
                               child: InkWell(
-                                onTap: () => camera.setResolution(res),
+                                onTap: () {
+                                  camera.setResolution(res);
+                                  _syncToPhoneA(p2p, camera);
+                                },
                                 borderRadius: BorderRadius.circular(12),
                                 child: Container(
                                   padding: const EdgeInsets.symmetric(vertical: 12),
@@ -319,7 +340,10 @@ class VideoSettingsModal extends StatelessWidget {
                     child: Padding(
                       padding: const EdgeInsets.symmetric(horizontal: 4),
                       child: InkWell(
-                        onTap: () => camera.setFps(fps),
+                        onTap: () {
+                          camera.setFps(fps);
+                          _syncToPhoneA(p2p, camera);
+                        },
                         borderRadius: BorderRadius.circular(12),
                         child: Container(
                           padding: const EdgeInsets.symmetric(vertical: 10),
@@ -394,7 +418,10 @@ class VideoSettingsModal extends StatelessWidget {
                   max: 16.0,
                   divisions: 14,
                   label: '${settings.bitrateMbps.toStringAsFixed(1)} Mbps',
-                  onChanged: (val) => camera.setBitrate(val),
+                  onChanged: (val) {
+                    camera.setBitrate(val);
+                    _syncToPhoneA(p2p, camera);
+                  },
                 ),
               ),
               const Row(
@@ -466,6 +493,169 @@ class VideoSettingsModal extends StatelessWidget {
                 ),
               ),
               const SizedBox(height: 20),
+
+              // SEKCJA 3B: ZDALNA OPTYKA KAMERY (OBIEKTYW, ZOOM, EKSPOZYCJA, FOKUS)
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  const Text(
+                    'OPTYKA KAMERY (OBIEKTYW, ZOOM, EV, AF)',
+                    style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: AppTheme.cyanAccent),
+                  ),
+                  TextButton.icon(
+                    onPressed: () {
+                      camera.switchCamera();
+                      _syncToPhoneA(p2p, camera, switchLensDirection: true);
+                    },
+                    icon: const Icon(Icons.cameraswitch_outlined, size: 15, color: AppTheme.cyanAccent),
+                    label: const Text(
+                      'PRZÓD / TYŁ',
+                      style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.bold, color: AppTheme.cyanAccent),
+                    ),
+                    style: TextButton.styleFrom(
+                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                      minimumSize: Size.zero,
+                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              Row(
+                children: CameraLens.values.map((lens) {
+                  final isSelected = settings.lens == lens;
+                  return Expanded(
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 4),
+                      child: InkWell(
+                        onTap: () async {
+                          await camera.setLens(lens);
+                          _syncToPhoneA(p2p, camera);
+                        },
+                        borderRadius: BorderRadius.circular(10),
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(vertical: 8),
+                          decoration: BoxDecoration(
+                            color: isSelected ? AppTheme.cyanAccent.withValues(alpha: 0.2) : AppTheme.surfaceCard,
+                            borderRadius: BorderRadius.circular(10),
+                            border: Border.all(
+                              color: isSelected ? AppTheme.cyanAccent : Colors.white12,
+                              width: isSelected ? 1.6 : 1,
+                            ),
+                          ),
+                          child: Center(
+                            child: Text(
+                              lens.label,
+                              style: TextStyle(
+                                fontSize: 11,
+                                fontWeight: FontWeight.bold,
+                                color: isSelected ? AppTheme.cyanAccent : Colors.white,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  );
+                }).toList(),
+              ),
+              const SizedBox(height: 12),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  const Text(
+                    'Zoom cyfrowy / optyczny',
+                    style: TextStyle(fontSize: 11, color: Colors.white70),
+                  ),
+                  Text(
+                    '${settings.zoom.toStringAsFixed(1)}x',
+                    style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: AppTheme.cyanAccent),
+                  ),
+                ],
+              ),
+              Slider(
+                value: settings.zoom.clamp(settings.minZoomLevel, settings.maxZoomLevel),
+                min: settings.minZoomLevel,
+                max: settings.maxZoomLevel,
+                divisions: 28,
+                activeColor: AppTheme.cyanAccent,
+                onChanged: (val) async {
+                  await camera.setZoom(val);
+                  _syncToPhoneA(p2p, camera);
+                },
+              ),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  const Text(
+                    'Kompensacja ekspozycji (EV)',
+                    style: TextStyle(fontSize: 11, color: Colors.white70),
+                  ),
+                  Text(
+                    '${settings.exposureOffset >= 0 ? "+" : ""}${settings.exposureOffset.toStringAsFixed(1)} EV',
+                    style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: AppTheme.amberAccent),
+                  ),
+                ],
+              ),
+              Slider(
+                value: settings.exposureOffset.clamp(settings.minExposureOffset, settings.maxExposureOffset),
+                min: settings.minExposureOffset,
+                max: settings.maxExposureOffset,
+                divisions: 16,
+                activeColor: AppTheme.amberAccent,
+                onChanged: (val) async {
+                  await camera.setExposureOffset(val);
+                  _syncToPhoneA(p2p, camera);
+                },
+              ),
+              Row(
+                children: [
+                  Expanded(
+                    child: OutlinedButton.icon(
+                      onPressed: () async {
+                        await camera.toggleFocusLock();
+                        _syncToPhoneA(p2p, camera);
+                      },
+                      icon: Icon(
+                        settings.isFocusLocked ? Icons.lock : Icons.center_focus_strong,
+                        size: 14,
+                        color: settings.isFocusLocked ? AppTheme.amberAccent : Colors.white70,
+                      ),
+                      label: Text(
+                        settings.isFocusLocked ? 'AF ZABLOKOWANY' : 'BLOKADA AF',
+                        style: TextStyle(
+                          fontSize: 10.5,
+                          fontWeight: FontWeight.bold,
+                          color: settings.isFocusLocked ? AppTheme.amberAccent : Colors.white70,
+                        ),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: OutlinedButton.icon(
+                      onPressed: () async {
+                        await camera.toggleExposureLock();
+                        _syncToPhoneA(p2p, camera);
+                      },
+                      icon: Icon(
+                        settings.isExposureLocked ? Icons.lock : Icons.wb_sunny_outlined,
+                        size: 14,
+                        color: settings.isExposureLocked ? AppTheme.amberAccent : Colors.white70,
+                      ),
+                      label: Text(
+                        settings.isExposureLocked ? 'AE ZABLOKOWANY' : 'BLOKADA AE',
+                        style: TextStyle(
+                          fontSize: 10.5,
+                          fontWeight: FontWeight.bold,
+                          color: settings.isExposureLocked ? AppTheme.amberAccent : Colors.white70,
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 16),
 
               // SEKCJA: FOLDER ZAPISU MASTER REC
               const Text(
@@ -556,7 +746,10 @@ class VideoSettingsModal extends StatelessWidget {
                       value: settings.isStabilizationEnabled,
                       activeThumbColor: AppTheme.cyanAccent,
                       activeTrackColor: AppTheme.cyanAccent.withValues(alpha: 0.4),
-                      onChanged: (_) => camera.toggleStabilization(),
+                      onChanged: (_) {
+                        camera.toggleStabilization();
+                        _syncToPhoneA(p2p, camera);
+                      },
                     ),
                     const Divider(color: Colors.white10),
                     SwitchListTile(
@@ -572,7 +765,10 @@ class VideoSettingsModal extends StatelessWidget {
                       value: settings.isMicrophoneEnabled,
                       activeThumbColor: AppTheme.cyanAccent,
                       activeTrackColor: AppTheme.cyanAccent.withValues(alpha: 0.4),
-                      onChanged: (_) => camera.toggleMicrophone(),
+                      onChanged: (_) {
+                        camera.toggleMicrophone();
+                        _syncToPhoneA(p2p, camera);
+                      },
                     ),
                   ],
                 ),
@@ -583,7 +779,10 @@ class VideoSettingsModal extends StatelessWidget {
               SizedBox(
                 width: double.infinity,
                 child: ElevatedButton(
-                  onPressed: () => Navigator.of(context).pop(),
+                  onPressed: () {
+                    _syncToPhoneA(p2p, camera);
+                    Navigator.of(context).pop();
+                  },
                   style: ElevatedButton.styleFrom(
                     backgroundColor: AppTheme.cyanAccent,
                     foregroundColor: Colors.black,

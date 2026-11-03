@@ -1,7 +1,9 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:volleylive/core/theme/app_theme.dart';
 import 'package:volleylive/domain/models/streaming_config.dart';
+import 'package:volleylive/presentation/providers/p2p_connection_provider.dart';
 import 'package:volleylive/presentation/providers/streamer_provider.dart';
 
 class StreamSettingsModal extends StatefulWidget {
@@ -17,6 +19,20 @@ class _StreamSettingsModalState extends State<StreamSettingsModal> {
   Map<String, dynamic>? _hardwareValidationResult;
   bool _isValidatingHardware = false;
 
+  Future<void> _syncToPhoneA(
+    P2PConnectionProvider p2p,
+    StreamerProvider streamer,
+  ) async {
+    if (p2p.isSinglePhoneMode) return;
+    final rawKey = _keyController.text.trim();
+    final resolvedKey = rawKey.isNotEmpty
+        ? rawKey
+        : await streamer.config.resolveEffectiveStreamKey();
+    await p2p.sendUpdateStreamConfig(
+      streamer.config.copyWith(streamKey: resolvedKey),
+    );
+  }
+
   @override
   void initState() {
     super.initState();
@@ -24,6 +40,14 @@ class _StreamSettingsModalState extends State<StreamSettingsModal> {
     _urlController.text = streamer.config.serverUrl;
     if (streamer.config.streamKey.isNotEmpty) {
       _keyController.text = streamer.config.streamKey;
+    } else {
+      streamer.config.resolveEffectiveStreamKey().then((resolved) {
+        if (mounted && _keyController.text.isEmpty && resolved.isNotEmpty) {
+          setState(() {
+            _keyController.text = resolved;
+          });
+        }
+      });
     }
     _runHardwareValidation();
   }
@@ -54,6 +78,7 @@ class _StreamSettingsModalState extends State<StreamSettingsModal> {
   @override
   Widget build(BuildContext context) {
     final streamer = context.watch<StreamerProvider>();
+    final p2p = context.watch<P2PConnectionProvider>();
     final config = streamer.config;
     final complianceIssues = config.complianceIssues;
 
@@ -130,6 +155,7 @@ class _StreamSettingsModalState extends State<StreamSettingsModal> {
               onChanged: (newPreset) {
                 if (newPreset != null) {
                   streamer.selectPreset(newPreset);
+                  unawaited(_syncToPhoneA(p2p, streamer));
                 }
               },
             ),
@@ -257,6 +283,7 @@ class _StreamSettingsModalState extends State<StreamSettingsModal> {
                       onChanged: (val) {
                         if (val != null) {
                           streamer.updateStreamConfig(config.copyWith(fps: val));
+                          unawaited(_syncToPhoneA(p2p, streamer));
                         }
                       },
                     ),
@@ -279,6 +306,7 @@ class _StreamSettingsModalState extends State<StreamSettingsModal> {
                 activeColor: AppTheme.cyanAccent,
                 onChanged: (val) {
                   streamer.updateStreamConfig(config.copyWith(videoBitrate: val.toInt() * 1000));
+                  unawaited(_syncToPhoneA(p2p, streamer));
                 },
               ),
             ],
@@ -301,6 +329,7 @@ class _StreamSettingsModalState extends State<StreamSettingsModal> {
                   onSelected: (url) {
                     _urlController.text = url;
                     streamer.updateStreamConfig(config.copyWith(serverUrl: url));
+                    unawaited(_syncToPhoneA(p2p, streamer));
                   },
                   itemBuilder: (context) => [
                     const PopupMenuItem(
@@ -364,6 +393,7 @@ class _StreamSettingsModalState extends State<StreamSettingsModal> {
                   onPressed: () async {
                     if (_keyController.text.trim().isNotEmpty) {
                       await streamer.saveStreamKey(_keyController.text.trim());
+                      await _syncToPhoneA(p2p, streamer);
                       if (context.mounted) {
                         ScaffoldMessenger.of(context).showSnackBar(
                           const SnackBar(content: Text('Klucz zapisany w sprzętowym magazynie Keystore!')),
@@ -379,6 +409,7 @@ class _StreamSettingsModalState extends State<StreamSettingsModal> {
               onSubmitted: (val) async {
                 if (val.trim().isNotEmpty) {
                   await streamer.saveStreamKey(val.trim());
+                  await _syncToPhoneA(p2p, streamer);
                   if (context.mounted) {
                     ScaffoldMessenger.of(context).showSnackBar(
                       const SnackBar(content: Text('Klucz zapisany w sprzętowym magazynie Keystore!')),
@@ -471,6 +502,27 @@ class _StreamSettingsModalState extends State<StreamSettingsModal> {
 
             const SizedBox(height: 12),
 
+            // AUDIO MUTE / UNMUTE SWITCH
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              title: const Text('Dźwięk transmisji Live (Audio AAC)', style: TextStyle(color: Colors.white, fontSize: 13)),
+              subtitle: Text(
+                config.isAudioMuted
+                    ? 'Mikrofon wyciszony na strumieniu RTMP (MUTE)'
+                    : 'Mikrofon aktywny (48 kHz Stereo AAC)',
+                style: TextStyle(
+                  color: config.isAudioMuted ? AppTheme.amberAccent : AppTheme.textSecondary,
+                  fontSize: 10,
+                ),
+              ),
+              value: !config.isAudioMuted,
+              activeThumbColor: AppTheme.greenLive,
+              onChanged: (audioEnabled) {
+                streamer.toggleAudioMuted(!audioEnabled);
+                unawaited(_syncToPhoneA(p2p, streamer));
+              },
+            ),
+
             // PROGRAM RECORDING SWITCH
             SwitchListTile(
               contentPadding: EdgeInsets.zero,
@@ -480,20 +532,83 @@ class _StreamSettingsModalState extends State<StreamSettingsModal> {
               activeThumbColor: AppTheme.cyanAccent,
               onChanged: (val) {
                 streamer.updateStreamConfig(config.copyWith(isLocalProgramRecordingEnabled: val));
+                unawaited(_syncToPhoneA(p2p, streamer));
               },
             ),
 
             const SizedBox(height: 14),
 
-            ElevatedButton(
-              style: ElevatedButton.styleFrom(
-                backgroundColor: AppTheme.cyanAccent,
-                foregroundColor: Colors.black,
-                padding: const EdgeInsets.symmetric(vertical: 12),
-                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-              ),
-              onPressed: () => Navigator.pop(context),
-              child: const Text('ZAPISZ I ZAMKNIJ', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14)),
+            Row(
+              children: [
+                Expanded(
+                  child: OutlinedButton(
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: AppTheme.cyanAccent,
+                      side: const BorderSide(color: AppTheme.cyanAccent, width: 1.5),
+                      padding: const EdgeInsets.symmetric(vertical: 12),
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                    ),
+                    onPressed: () async {
+                      if (_urlController.text.trim().isNotEmpty) {
+                        streamer.setServerUrl(_urlController.text.trim());
+                      }
+                      if (_keyController.text.trim().isNotEmpty) {
+                        await streamer.saveStreamKey(_keyController.text.trim());
+                      }
+                      await _syncToPhoneA(p2p, streamer);
+                      if (context.mounted) {
+                        Navigator.pop(context, false);
+                      }
+                    },
+                    child: const Text('ZAPISZ', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  flex: 2,
+                  child: ElevatedButton.icon(
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: AppTheme.greenLive,
+                      foregroundColor: Colors.black,
+                      padding: const EdgeInsets.symmetric(vertical: 12),
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                    ),
+                    icon: const Icon(Icons.sensors, size: 18),
+                    label: Text(
+                      p2p.isSinglePhoneMode ? 'ZAPISZ I START LIVE' : 'ZAPISZ I START NA KAMERZE',
+                      style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 12),
+                    ),
+                    onPressed: () async {
+                      if (_urlController.text.trim().isNotEmpty) {
+                        streamer.setServerUrl(_urlController.text.trim());
+                      }
+                      final rawKey = _keyController.text.trim();
+                      if (rawKey.isNotEmpty) {
+                        await streamer.saveStreamKey(rawKey);
+                      }
+                      final resolvedKey = rawKey.isNotEmpty
+                          ? rawKey
+                          : await streamer.config.resolveEffectiveStreamKey();
+                      final effectiveCfg = streamer.config.copyWith(
+                        serverUrl: _urlController.text.trim().isNotEmpty
+                            ? _urlController.text.trim()
+                            : streamer.config.serverUrl,
+                        streamKey: resolvedKey,
+                      );
+                      if (!p2p.isSinglePhoneMode) {
+                        await p2p.sendUpdateStreamConfig(effectiveCfg);
+                        await p2p.sendCommandStream(
+                          action: 'start',
+                          config: effectiveCfg,
+                        );
+                      }
+                      if (context.mounted) {
+                        Navigator.pop(context, true);
+                      }
+                    },
+                  ),
+                ),
+              ],
             ),
           ],
         ),

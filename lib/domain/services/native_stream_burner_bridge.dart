@@ -112,6 +112,12 @@ class NativeStreamBurnerBridge {
   String _lastAnchorPosition = ScoreboardAnchorPosition.topLeft.name;
   String _lastStyle = ScoreboardThemeStyle.tvProBroadcast.name;
   String get lastStyle => _lastStyle;
+  bool _isOverlayVisible = true;
+  bool get isOverlayVisible => _isOverlayVisible;
+  double _overlayScale = 1.0;
+  double get overlayScale => _overlayScale;
+  bool _isAudioMuted = false;
+  bool get isAudioMuted => _isAudioMuted;
   String _lastMatchClock = '';
   int? _previewTextureId;
   int? get previewTextureId => _previewTextureId;
@@ -606,8 +612,96 @@ class NativeStreamBurnerBridge {
       await _methodChannel.invokeMethod('setScoreboardStyle', {
         'style': cleanStyle,
       });
-    } on PlatformException catch (e) {
-      debugPrint('[NativeStreamBurnerBridge] setScoreboardStyle error: ${e.message}');
+    } catch (e) {
+      debugPrint('[NativeStreamBurnerBridge] setScoreboardStyle error: $e');
+    }
+  }
+
+  /// Sets scoreboard overlay visibility in native OpenGL layer
+  Future<void> setOverlayVisibility(bool visible) async {
+    _isOverlayVisible = visible;
+    if (_lastState != null) {
+      _lastState = _lastState!.copyWith(isOverlayVisible: visible);
+    }
+    if (_lastDataMap != null) {
+      _lastDataMap!['isOverlayVisible'] = visible;
+    }
+    try {
+      await _methodChannel.invokeMethod('setOverlayVisibility', {
+        'visible': visible,
+      });
+    } catch (e) {
+      debugPrint('[NativeStreamBurnerBridge] setOverlayVisibility error: $e');
+    }
+  }
+
+  /// Sets scoreboard overlay scale factor (0.5 .. 1.8) in native OpenGL layer
+  Future<void> setOverlayScale(double scale) async {
+    final clamped = scale.clamp(0.5, 1.8);
+    _overlayScale = clamped;
+    if (_lastState != null) {
+      _lastState = _lastState!.copyWith(scale: clamped);
+    }
+    if (_lastDataMap != null) {
+      _lastDataMap!['scale'] = clamped;
+    }
+    try {
+      await _methodChannel.invokeMethod('setOverlayScale', {
+        'scale': clamped,
+      });
+    } catch (e) {
+      debugPrint('[NativeStreamBurnerBridge] setOverlayScale error: $e');
+    }
+  }
+
+  /// Mutes or unmutes hardware microphone audio on active RTMP stream
+  Future<void> setAudioMuted(bool muted) async {
+    _isAudioMuted = muted;
+    if (_lastConfig != null) {
+      _lastConfig = _lastConfig!.copyWith(isAudioMuted: muted);
+    }
+    try {
+      await _methodChannel.invokeMethod('setAudioMuted', {
+        'muted': muted,
+      });
+    } catch (e) {
+      debugPrint('[NativeStreamBurnerBridge] setAudioMuted error: $e');
+    }
+  }
+
+  /// Sets hardware camera zoom level (1.0 .. 8.0) on active RootEncoder session
+  Future<void> setZoom(double zoom) async {
+    try {
+      await _methodChannel.invokeMethod('setZoom', {
+        'zoom': zoom.clamp(1.0, 8.0),
+      });
+    } catch (e) {
+      debugPrint('[NativeStreamBurnerBridge] setZoom error: $e');
+    }
+  }
+
+  /// Toggles hardware camera torch/lantern on active RootEncoder session
+  Future<void> setTorch(bool enabled) async {
+    try {
+      await _methodChannel.invokeMethod('setTorch', {
+        'enabled': enabled,
+      });
+    } catch (e) {
+      debugPrint('[NativeStreamBurnerBridge] setTorch error: $e');
+    }
+  }
+
+  /// Captures a scaled JPEG frame from the active RootEncoder OpenGL pipeline for P2P preview
+  Future<Uint8List?> capturePreviewJpeg({int quality = 55, int maxWidth = 854}) async {
+    if (!isStreaming && !_isRecording) return null;
+    try {
+      final bytes = await _methodChannel.invokeMethod<Uint8List>('capturePreviewJpeg', {
+        'quality': quality,
+        'maxWidth': maxWidth,
+      });
+      return bytes;
+    } catch (_) {
+      return null;
     }
   }
 
@@ -618,8 +712,8 @@ class NativeStreamBurnerBridge {
       await _methodChannel.invokeMethod('updateOrientation', {
         'isPortrait': isPortrait,
       });
-    } on PlatformException catch (e) {
-      debugPrint('[NativeStreamBurnerBridge] updateOrientation error: ${e.message}');
+    } catch (e) {
+      debugPrint('[NativeStreamBurnerBridge] updateOrientation error: $e');
     }
   }
 

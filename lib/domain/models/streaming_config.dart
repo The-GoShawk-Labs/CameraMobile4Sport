@@ -149,6 +149,7 @@ class StreamConfig {
   static const String prefKeyDirectStreamKey = 'stream_config_direct_stream_key';
   static const String prefKeyScoreboardAnchor = 'stream_config_scoreboard_anchor';
   static const String prefKeyScoreboardStyle = 'stream_config_scoreboard_style';
+  static const String prefKeyAudioMuted = 'stream_config_audio_muted';
 
   final String serverUrl;
   final String streamKey;
@@ -162,6 +163,7 @@ class StreamConfig {
   final double gopSeconds; // 2.0 strict YouTube requirement
   final int audioSampleRate; // 48000 or 44100
   final int audioChannels; // 2 (Stereo)
+  final bool isAudioMuted;
   final bool isLocalProgramRecordingEnabled;
   final ScoreboardAnchorPosition anchorPosition;
   final ScoreboardThemeStyle scoreboardStyle;
@@ -179,6 +181,7 @@ class StreamConfig {
     this.gopSeconds = 1.0,
     this.audioSampleRate = 48000,
     this.audioChannels = 2,
+    this.isAudioMuted = false,
     this.isLocalProgramRecordingEnabled = true,
     this.anchorPosition = ScoreboardAnchorPosition.topLeft,
     this.scoreboardStyle = ScoreboardThemeStyle.tvProBroadcast,
@@ -190,6 +193,7 @@ class StreamConfig {
     String serverUrl = 'rtmps://a.rtmps.youtube.com/live2',
     String streamKey = '',
     String credentialReference = '',
+    bool isAudioMuted = false,
     bool isLocalProgramRecordingEnabled = true,
     int? customVideoBitrateKbps,
     ScoreboardAnchorPosition anchorPosition = ScoreboardAnchorPosition.topLeft,
@@ -209,6 +213,7 @@ class StreamConfig {
       gopSeconds: preset.gopSeconds,
       audioSampleRate: 48000,
       audioChannels: 2,
+      isAudioMuted: isAudioMuted,
       isLocalProgramRecordingEnabled: isLocalProgramRecordingEnabled,
       anchorPosition: anchorPosition,
       scoreboardStyle: scoreboardStyle,
@@ -254,6 +259,7 @@ class StreamConfig {
     double? gopSeconds,
     int? audioSampleRate,
     int? audioChannels,
+    bool? isAudioMuted,
     bool? isLocalProgramRecordingEnabled,
     ScoreboardAnchorPosition? anchorPosition,
     ScoreboardThemeStyle? scoreboardStyle,
@@ -271,6 +277,7 @@ class StreamConfig {
       gopSeconds: gopSeconds ?? this.gopSeconds,
       audioSampleRate: audioSampleRate ?? this.audioSampleRate,
       audioChannels: audioChannels ?? this.audioChannels,
+      isAudioMuted: isAudioMuted ?? this.isAudioMuted,
       isLocalProgramRecordingEnabled:
           isLocalProgramRecordingEnabled ?? this.isLocalProgramRecordingEnabled,
       anchorPosition: anchorPosition ?? this.anchorPosition,
@@ -328,6 +335,7 @@ class StreamConfig {
     'gopSeconds': gopSeconds,
     'audioSampleRate': audioSampleRate,
     'audioChannels': audioChannels,
+    'isAudioMuted': isAudioMuted,
     'isLocalProgramRecordingEnabled': isLocalProgramRecordingEnabled,
     'anchorPosition': anchorPosition.name,
     'scoreboardStyle': scoreboardStyle.name,
@@ -360,6 +368,7 @@ class StreamConfig {
       gopSeconds: (map['gopSeconds'] as num?)?.toDouble() ?? 2.0,
       audioSampleRate: (map['audioSampleRate'] as num?)?.toInt() ?? 48000,
       audioChannels: (map['audioChannels'] as num?)?.toInt() ?? 2,
+      isAudioMuted: (map['isAudioMuted'] as bool?) ?? false,
       isLocalProgramRecordingEnabled:
           (map['isLocalProgramRecordingEnabled'] as bool?) ?? true,
       anchorPosition: ScoreboardAnchorPosition.fromName(map['anchorPosition'] as String?),
@@ -385,6 +394,7 @@ class StreamConfig {
     await prefs.setInt(prefKeyAudioBitrate, audioBitrate);
     await prefs.setDouble(prefKeyGopSeconds, gopSeconds);
     await prefs.setInt(prefKeyAudioSampleRate, audioSampleRate);
+    await prefs.setBool(prefKeyAudioMuted, isAudioMuted);
     await prefs.setBool(prefKeyLocalRecording, isLocalProgramRecordingEnabled);
     await prefs.setString(prefKeyScoreboardAnchor, anchorPosition.name);
     await prefs.setString(prefKeyScoreboardStyle, scoreboardStyle.name);
@@ -406,6 +416,7 @@ class StreamConfig {
     final audioBitrate = prefs.getInt(prefKeyAudioBitrate) ?? (preset.audioBitrateKbps * 1000);
     final gopSeconds = prefs.getDouble(prefKeyGopSeconds) ?? preset.gopSeconds;
     final audioSampleRate = prefs.getInt(prefKeyAudioSampleRate) ?? 48000;
+    final audioMuted = prefs.getBool(prefKeyAudioMuted) ?? false;
     final localRec = prefs.getBool(prefKeyLocalRecording) ?? true;
     final anchorStr = prefs.getString(prefKeyScoreboardAnchor);
     final anchorPos = ScoreboardAnchorPosition.fromName(anchorStr);
@@ -430,6 +441,7 @@ class StreamConfig {
       gopSeconds: gopSeconds,
       audioSampleRate: audioSampleRate,
       audioChannels: 2,
+      isAudioMuted: audioMuted,
       isLocalProgramRecordingEnabled: localRec,
       anchorPosition: anchorPos,
       scoreboardStyle: style,
@@ -570,3 +582,6 @@ class StreamingDestination {
 
   StreamConfig toStreamConfig() => StreamConfig.fromStreamingDestination(this);
 }
+
+typedef StreamingConfig = StreamConfig;
+

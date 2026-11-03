@@ -5,7 +5,10 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:volleylive/core/utils/pairing_scheme_helper.dart';
 import 'package:volleylive/data/models/p2p_message.dart';
 import 'package:volleylive/data/repositories/p2p_connection_repository.dart';
+import 'package:volleylive/domain/models/camera_config.dart';
 import 'package:volleylive/domain/models/connection_state.dart';
+import 'package:volleylive/domain/models/scoreboard_burn_in_state.dart';
+import 'package:volleylive/domain/models/streaming_config.dart';
 
 class P2PConnectionProvider extends ChangeNotifier {
   static const String _kSelectedRoleKey = 'p2p_selected_device_role';
@@ -35,6 +38,9 @@ class P2PConnectionProvider extends ChangeNotifier {
   ScoreUpdatePayload? _lastReceivedScore;
   CameraControlPayload? _lastReceivedCameraControl;
   bool? _lastReceivedRecorderTrigger;
+  PhoneAStatusSyncPayload? _phoneAStatus;
+  final StreamController<P2PMessage> _remoteCommandsController =
+      StreamController<P2PMessage>.broadcast();
 
   StreamSubscription? _stateSub;
   StreamSubscription? _healthSub;
@@ -99,9 +105,14 @@ class P2PConnectionProvider extends ChangeNotifier {
   CameraControlPayload? get lastReceivedCameraControl =>
       _lastReceivedCameraControl;
   bool? get lastReceivedRecorderTrigger => _lastReceivedRecorderTrigger;
+  PhoneAStatusSyncPayload? get phoneAStatus => _phoneAStatus;
+  Stream<P2PMessage> get remoteCommandsStream =>
+      _remoteCommandsController.stream;
   bool get isSinglePhoneMode =>
       _currentRole == DeviceRole.singlePhoneAllInOne ||
       _currentRole == DeviceRole.none;
+  bool get isDuoControllerMode =>
+      !isSinglePhoneMode && _currentRole != DeviceRole.cameraPhoneA;
 
   Future<void> selectRole(DeviceRole role) async {
     _currentRole = role;
@@ -203,10 +214,34 @@ class P2PConnectionProvider extends ChangeNotifier {
         break;
       case P2PMessageType.cameraControl:
         _lastReceivedCameraControl = CameraControlPayload.fromMap(msg.payload);
+        if (!_remoteCommandsController.isClosed) {
+          _remoteCommandsController.add(msg);
+        }
         notifyListeners();
         break;
       case P2PMessageType.recorderControl:
         _lastReceivedRecorderTrigger = msg.payload['isRecording'] as bool?;
+        if (!_remoteCommandsController.isClosed) {
+          _remoteCommandsController.add(msg);
+        }
+        notifyListeners();
+        break;
+      case P2PMessageType.updateCameraConfig:
+      case P2PMessageType.commandRecording:
+      case P2PMessageType.updateStreamConfig:
+      case P2PMessageType.commandStream:
+      case P2PMessageType.updateOverlayConfig:
+        if (!_remoteCommandsController.isClosed) {
+          _remoteCommandsController.add(msg);
+        }
+        notifyListeners();
+        break;
+      case P2PMessageType.phoneAStatusSync:
+        _phoneAStatus = PhoneAStatusSyncPayload.fromMap(msg.payload);
+        if (_phoneAStatus!.errorMessage != null &&
+            _phoneAStatus!.errorMessage!.isNotEmpty) {
+          _streamStatusError = _phoneAStatus!.errorMessage;
+        }
         notifyListeners();
         break;
       default:
@@ -295,6 +330,89 @@ class P2PConnectionProvider extends ChangeNotifier {
       role: _currentRole.idName,
       matchId: matchId,
     );
+  }
+
+  /// Wysłanie pełnej konfiguracji kamery (rozdzielczość, FPS, zoom, ekspozycja, fokus, obiektyw) do Phone A
+  Future<void> sendUpdateCameraConfig(
+    CameraConfig config, {
+    bool switchLensDirection = false,
+    bool switchCameraLensDirection = false,
+    bool? torchOn,
+  }) async {
+    final msg = P2PMessage.updateCameraConfig(
+      senderRole: _currentRole.idName,
+      config: config,
+      switchLensDirection: switchLensDirection || switchCameraLensDirection,
+      switchCameraLensDirection: switchLensDirection || switchCameraLensDirection,
+      torchOn: torchOn,
+    );
+    await _repository.sendCustomCommand(msg);
+  }
+
+  /// Wysłanie zdalnej komendy nagrywania (start / stop) na Phone A
+  Future<void> sendCommandRecording({
+    required String action,
+    String? recordingType,
+    String? storageFolder,
+    CameraConfig? cameraConfig,
+  }) async {
+    final msg = P2PMessage.commandRecording(
+      senderRole: _currentRole.idName,
+      action: action,
+      recordingType: recordingType,
+      storageFolder: storageFolder,
+      cameraConfig: cameraConfig,
+    );
+    await _repository.sendCustomCommand(msg);
+  }
+
+  /// Wysłanie konfiguracji strumienia RTMP (URL, klucz YouTube, bitrate, rozdzielczość, FPS, audio) do Phone A
+  Future<void> sendUpdateStreamConfig(StreamingConfig config) async {
+    final msg = P2PMessage.updateStreamConfig(
+      senderRole: _currentRole.idName,
+      config: config,
+    );
+    await _repository.sendCustomCommand(msg);
+  }
+
+  /// Wysłanie zdalnej komendy start/stop transmisji RTMP Live na Phone A
+  Future<void> sendCommandStream({
+    required String action,
+    StreamingConfig? config,
+  }) async {
+    final msg = P2PMessage.commandStream(
+      senderRole: _currentRole.idName,
+      action: action,
+      config: config,
+    );
+    await _repository.sendCustomCommand(msg);
+  }
+
+  /// Wysłanie konfiguracji nakładki tablicy wyników (widoczność, pozycja, skala, motyw) do Phone A
+  Future<void> sendUpdateOverlayConfig(
+    ScoreboardBurnInState overlayState, {
+    bool? useThreeLetterAcronyms,
+    bool? showServeIndicator,
+    bool? showTimeoutCountdown,
+  }) async {
+    final msg = P2PMessage.updateOverlayConfig(
+      senderRole: _currentRole.idName,
+      overlayState: overlayState,
+      useThreeLetterAcronyms: useThreeLetterAcronyms,
+      showServeIndicator: showServeIndicator,
+      showTimeoutCountdown: showTimeoutCountdown,
+    );
+    await _repository.sendCustomCommand(msg);
+  }
+
+  /// Wysłanie zwrotnego raportu statusu z Phone A do Phone B
+  Future<void> sendPhoneAStatusSync(PhoneAStatusSyncPayload status) async {
+    _phoneAStatus = status;
+    final msg = P2PMessage.phoneAStatusSync(
+      senderRole: _currentRole.idName,
+      statusPayload: status,
+    );
+    await _repository.sendCustomCommand(msg);
   }
 
   /// Wysłanie żądania synchronizacji stanu sesji (lub odświeżenia połączenia)
@@ -411,6 +529,7 @@ class P2PConnectionProvider extends ChangeNotifier {
     _msgSub?.cancel();
     _videoSub?.cancel();
     _clientCountSub?.cancel();
+    _remoteCommandsController.close();
     videoFrameNotifier.dispose();
     _repository.disconnect();
     super.dispose();

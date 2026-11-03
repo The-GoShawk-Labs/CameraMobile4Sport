@@ -55,9 +55,9 @@ class WebRtcTransportService implements IWebRtcTransportService {
       ],
     },
   };
-  static const int kMaxPreviewFps = 15;
-  static const int kMaxPreviewBitrateBps = 500000;
-  static const Duration _minFrameInterval = Duration(milliseconds: 66); // ~15 FPS
+  static const int kMaxPreviewFps = 30;
+  static const int kMaxPreviewBitrateBps = 1200000;
+  static const Duration _minFrameInterval = Duration(milliseconds: 28); // ~30 FPS bez podwójnego dławienia klatek
 
   WebRtcTransportService({ISignalingService? signalingService})
       : _signalingService = signalingService ?? LocalSignalingService();

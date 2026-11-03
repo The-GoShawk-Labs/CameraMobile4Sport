@@ -43,9 +43,9 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /**
- * Własny VideoEncoder wymuszający przestrzeń barw BT.709 oraz ograniczony zakres YUV (Limited Range).
+ * WĹ‚asny VideoEncoder wymuszajÄ…cy przestrzeĹ„ barw BT.709 oraz ograniczony zakres YUV (Limited Range).
  * Zapobiega oznaczaniu klatek przez enkoder MediaCodec jako JPEG full range (yuvj420p)
- * i eliminuje ostrzeżenie FFmpeg: "deprecated pixel format used, make sure you did set range correctly (yuvj420p)".
+ * i eliminuje ostrzeĹĽenie FFmpeg: "deprecated pixel format used, make sure you did set range correctly (yuvj420p)".
  */
 private class Bt709VideoEncoder(getVideoData: GetVideoData) : VideoEncoder(getVideoData) {
     override fun prepareVideoEncoder(
@@ -121,7 +121,7 @@ private class Bt709VideoEncoder(getVideoData: GetVideoData) : VideoEncoder(getVi
             mediaFormat.setInteger("frame-rate", fps)
             mediaFormat.setInteger("i-frame-interval", iFrameInterval)
 
-            // 1. Wymuszenie stałego bitrate CBR (Constant Bitrate)
+            // 1. Wymuszenie staĹ‚ego bitrate CBR (Constant Bitrate)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
                 mediaFormat.setInteger(
                     MediaFormat.KEY_BITRATE_MODE,
@@ -131,7 +131,7 @@ private class Bt709VideoEncoder(getVideoData: GetVideoData) : VideoEncoder(getVi
                 mediaFormat.setInteger("bitrate-mode", 2)
             }
 
-            // 2. Całkowite wyłączenie klatek B-frames (Zero B-frames) - eliminuje buforowanie "pipelineFull"
+            // 2. CaĹ‚kowite wyĹ‚Ä…czenie klatek B-frames (Zero B-frames) - eliminuje buforowanie "pipelineFull"
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 mediaFormat.setInteger(MediaFormat.KEY_MAX_B_FRAMES, 0)
             } else {
@@ -139,7 +139,7 @@ private class Bt709VideoEncoder(getVideoData: GetVideoData) : VideoEncoder(getVi
             }
             mediaFormat.setInteger("vendor.qti-ext-enc-b-frames.num-b-frames", 0)
 
-            // 3. Ultra-niskie opóźnienie (Zero-Latency / Low-Latency mode) dla Android API 30+ (R)
+            // 3. Ultra-niskie opĂłĹşnienie (Zero-Latency / Low-Latency mode) dla Android API 30+ (R)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                 mediaFormat.setInteger(MediaFormat.KEY_LOW_LATENCY, 1)
                 mediaFormat.setInteger(MediaFormat.KEY_LATENCY, 0)
@@ -148,7 +148,7 @@ private class Bt709VideoEncoder(getVideoData: GetVideoData) : VideoEncoder(getVi
                 mediaFormat.setInteger("latency", 0)
             }
 
-            // 4. Priorytet czasu rzeczywistego (0 = Realtime, streaming na żywo)
+            // 4. Priorytet czasu rzeczywistego (0 = Realtime, streaming na ĹĽywo)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
                 mediaFormat.setInteger(MediaFormat.KEY_PRIORITY, 0)
             } else {
@@ -257,6 +257,12 @@ class RootEncoderLiveStreamService(
     private var currentAnchorPosition = "topLeft"
     @Volatile
     private var currentScoreboardStyle = "tvProBroadcast"
+    @Volatile
+    private var isOverlayVisible = true
+    @Volatile
+    private var overlayScaleFactor = 1.0f
+    @Volatile
+    private var isAudioMuted = false
 
     private var renderer = VolleyballScoreboardBitmapRenderer(1920, 1080)
     private var lastScoreboardData = VolleyballScoreboardData()
@@ -430,7 +436,7 @@ class RootEncoderLiveStreamService(
         instance.setAudioCodec(AudioCodec.AAC)
         (instance.glInterface as? GlStreamInterface)?.setAspectRatioMode(AspectRatioMode.Adjust)
 
-        // Konfiguracja bufora wyjściowego RTMP i gniazda sieciowego (streamClient)
+        // Konfiguracja bufora wyjĹ›ciowego RTMP i gniazda sieciowego (streamClient)
         try {
             instance.streamClient.resizeCache(newSize = 20)
         } catch (e: Exception) {
@@ -470,7 +476,7 @@ class RootEncoderLiveStreamService(
                 if (!isUserStopped && (isStreamingActive || isRecordingActive || rtmpCamera2?.isStreaming == true)) {
                     reopenCameraAfterCollision()
                 } else {
-                    onStatusEvent?.invoke("ERROR", mapOf("error" to "Błąd kamery RootEncoder: $error"))
+                    onStatusEvent?.invoke("ERROR", mapOf("error" to "BĹ‚Ä…d kamery RootEncoder: $error"))
                 }
             }
 
@@ -484,7 +490,7 @@ class RootEncoderLiveStreamService(
                 if (!isUserStopped && (isStreamingActive || isRecordingActive || rtmpCamera2?.isStreaming == true)) {
                     reopenCameraAfterCollision()
                 } else {
-                    onStatusEvent?.invoke("ERROR", mapOf("error" to "Kamera odłączona (kolizja z innym procesem/CameraX)"))
+                    onStatusEvent?.invoke("ERROR", mapOf("error" to "Kamera odĹ‚Ä…czona (kolizja z innym procesem/CameraX)"))
                 }
             }
         })
@@ -532,8 +538,8 @@ class RootEncoderLiveStreamService(
         val rotation = resolveDeviceRotation(rawWidth, rawHeight, targetPortrait)
         val portrait = (rotation == 90 || rotation == 270)
 
-        // Landscape: 1920x1080 (16:9, rotation 0° or 180°)
-        // Portrait: 1080x1920 (9:16, rotation 90° or 270°)
+        // Landscape: 1920x1080 (16:9, rotation 0Â° or 180Â°)
+        // Portrait: 1080x1920 (9:16, rotation 90Â° or 270Â°)
         val safeWidth = (if (portrait) minOf(rawWidth, rawHeight) else maxOf(rawWidth, rawHeight)) and 1.inv()
         val safeHeight = (if (portrait) maxOf(rawWidth, rawHeight) else minOf(rawWidth, rawHeight)) and 1.inv()
         val safeFps = fps.coerceIn(15, 60)
@@ -545,7 +551,7 @@ class RootEncoderLiveStreamService(
         currentFps = safeFps
         currentVideoBitrate = normalizedBitrate
         currentAudioBitrate = if (audioBitrate in 1..1000) audioBitrate * 1000 else audioBitrate
-        currentGopSeconds = 1.0f // Wymuszenie GOP 1s (Zero-Latency)
+        currentGopSeconds = if (gopSeconds > 0) gopSeconds else 2.0f
         currentAudioSampleRate = if (audioSampleRate > 0) audioSampleRate else 48_000
         bitrateAdapter?.setMaxBitrate(normalizedBitrate)
 
@@ -605,7 +611,7 @@ class RootEncoderLiveStreamService(
         onStatusEvent?.invoke(
             "CONNECTING",
             mapOf(
-                "details" to "Inicjalizacja MediaCodec + OpenGL ($currentWidth×$currentHeight @ ${currentFps}fps)...",
+                "details" to "Inicjalizacja MediaCodec + OpenGL (${currentWidth}x${currentHeight} @ ${currentFps}fps)...",
                 "width" to currentWidth,
                 "height" to currentHeight,
                 "isPortrait" to (currentHeight > currentWidth)
@@ -618,7 +624,7 @@ class RootEncoderLiveStreamService(
                 onSuccess()
             } catch (e: Exception) {
                 Log.e(TAG, "startStream failed: ${e.message}", e)
-                val msg = e.message ?: "Błąd uruchomienia enkodera sprzętowego RootEncoder"
+                val msg = e.message ?: "BĹ‚Ä…d uruchomienia enkodera sprzÄ™towego RootEncoder"
                 onStatusEvent?.invoke("ERROR", mapOf("error" to msg))
                 onError(msg)
             }
@@ -656,11 +662,11 @@ class RootEncoderLiveStreamService(
             val baseWidth = maxOf(currentWidth, currentHeight)
             val baseHeight = minOf(currentWidth, currentHeight)
 
-            // Przygotowanie enkodera wideo w trybie Zero-Latency (Baseline / no B-frames, CBR, krótki GOP 1-2s)
+            // Przygotowanie enkodera wideo w trybie Zero-Latency (Baseline / no B-frames, CBR, krĂłtki GOP 1-2s)
             val videoPrepared = prepareVideoEncoderWithZeroLatency(camera, baseWidth, baseHeight, rotation)
 
             if (!videoPrepared) {
-                throw IllegalStateException("Sprzętowy enkoder MediaCodec H.264 odrzucił konfigurację ${currentWidth}x${currentHeight}@${currentFps}fps (rot=$rotation)")
+                throw IllegalStateException("SprzÄ™towy enkoder MediaCodec H.264 odrzuciĹ‚ konfiguracjÄ™ ${currentWidth}x${currentHeight}@${currentFps}fps (rot=$rotation)")
             }
 
             // AAC 128 kbps, 48000 Hz stereo from device microphone (fallback to 44100 Hz if needed)
@@ -681,6 +687,9 @@ class RootEncoderLiveStreamService(
             if (!audioPrepared) {
                 Log.w(TAG, "Hardware AAC audio preparation returned false; proceeding with video stream")
             }
+            try {
+                if (isAudioMuted) camera.disableAudio() else camera.enableAudio()
+            } catch (_: Exception) {}
 
             // Lock OpenGL rendering to strict target FPS
             camera.forceFpsLimit(true)
@@ -699,7 +708,7 @@ class RootEncoderLiveStreamService(
             enforceFixedAeFpsRange(currentFps)
         }
 
-        // Konfiguracja bufora wyjściowego RTMP i gniazda sieciowego (streamClient)
+        // Konfiguracja bufora wyjĹ›ciowego RTMP i gniazda sieciowego (streamClient)
         try {
             camera.streamClient.clearCache()
             camera.streamClient.resizeCache(newSize = 60)
@@ -727,14 +736,14 @@ class RootEncoderLiveStreamService(
     }
 
     /**
-     * Bezpieczna rekonfiguracja parametrów wideo i klatkażu FPS (30 <-> 60 fps):
-     * 1. Zabezpiecza przed deadlockiem bufora OpenGL / SurfaceTexture (odpięcie powierzchni podglądu).
-     * 2. Zatrzymuje aktywny strumień i podgląd kamery (reset sesji CaptureSession).
-     * 3. Resetuje enkoder sprzętowy (resetVideoEncoder).
-     * 4. Przygotowuje nowy enkoder z zadanym klatkażem i profilem bitrate.
-     * 5. Wymusza stały limit FPS (forceFpsLimit) oraz stały zakres AE FPS range [fps, fps] w Camera2.
-     * 6. Wznawia podgląd kamery (startPreview) i podłącza powierzchnię podglądu (attachSharedPreview).
-     * 7. Jeśli transmisja była aktywna, wznawia nadawanie RTMP (startStream).
+     * Bezpieczna rekonfiguracja parametrĂłw wideo i klatkaĹĽu FPS (30 <-> 60 fps):
+     * 1. Zabezpiecza przed deadlockiem bufora OpenGL / SurfaceTexture (odpiÄ™cie powierzchni podglÄ…du).
+     * 2. Zatrzymuje aktywny strumieĹ„ i podglÄ…d kamery (reset sesji CaptureSession).
+     * 3. Resetuje enkoder sprzÄ™towy (resetVideoEncoder).
+     * 4. Przygotowuje nowy enkoder z zadanym klatkaĹĽem i profilem bitrate.
+     * 5. Wymusza staĹ‚y limit FPS (forceFpsLimit) oraz staĹ‚y zakres AE FPS range [fps, fps] w Camera2.
+     * 6. Wznawia podglÄ…d kamery (startPreview) i podĹ‚Ä…cza powierzchniÄ™ podglÄ…du (attachSharedPreview).
+     * 7. JeĹ›li transmisja byĹ‚a aktywna, wznawia nadawanie RTMP (startStream).
      */
     @Synchronized
     fun reconfigureStream(
@@ -760,7 +769,7 @@ class RootEncoderLiveStreamService(
             val recordingPath = currentRecordPath
             val endpoint = lastEndpointUrl
 
-            // 0. Zabezpieczenie: jeśli trwa nagrywanie MP4, bezpiecznie domknij segment przed zmianą konfiguracji enkodera
+            // 0. Zabezpieczenie: jeĹ›li trwa nagrywanie MP4, bezpiecznie domknij segment przed zmianÄ… konfiguracji enkodera
             if (wasRecording) {
                 Log.i(TAG, "reconfigureStream: safely finalizing active MP4 recording before encoder reset")
                 try {
@@ -776,7 +785,7 @@ class RootEncoderLiveStreamService(
                 )
             }
 
-            // 1. Odpięcie bufora podglądu, by uniknąć BufferQueue abandoned / deadlocka
+            // 1. OdpiÄ™cie bufora podglÄ…du, by uniknÄ…Ä‡ BufferQueue abandoned / deadlocka
             detachSharedPreviewIfAttached(camera)
 
             // 2. Bezpieczne zatrzymanie strumienia
@@ -788,7 +797,7 @@ class RootEncoderLiveStreamService(
                 }
             }
 
-            // 3. Bezpieczne zatrzymanie podglądu kamery (zamknięcie CaptureSession)
+            // 3. Bezpieczne zatrzymanie podglÄ…du kamery (zamkniÄ™cie CaptureSession)
             if (camera.isOnPreview) {
                 try {
                     camera.stopPreview()
@@ -830,7 +839,7 @@ class RootEncoderLiveStreamService(
             val baseWidth = maxOf(currentWidth, currentHeight)
             val baseHeight = minOf(currentWidth, currentHeight)
 
-            // 6. Ponowne przygotowanie enkodera wideo w trybie Zero-Latency (Baseline / no B-frames, CBR, krótki GOP 1-2s)
+            // 6. Ponowne przygotowanie enkodera wideo w trybie Zero-Latency (Baseline / no B-frames, CBR, krĂłtki GOP 1-2s)
             val videoPrepared = prepareVideoEncoderWithZeroLatency(camera, baseWidth, baseHeight, rotation)
 
             if (!videoPrepared) {
@@ -857,7 +866,7 @@ class RootEncoderLiveStreamService(
                 Log.w(TAG, "reconfigureStream: prepareAudio returned false")
             }
 
-            // Wymuszenie stałego limitu FPS w GL pipeline
+            // Wymuszenie staĹ‚ego limitu FPS w GL pipeline
             camera.forceFpsLimit(true)
 
             // 8. Ponowne otwarcie sesji kamery (startPreview)
@@ -868,16 +877,16 @@ class RootEncoderLiveStreamService(
                 Log.e(TAG, "reconfigureStream: startPreview failed: ${e.message}", e)
             }
 
-            // 9. Wymuszenie stałego zakresu AE FPS w Camera2 (np. [30, 30] lub [60, 60])
+            // 9. Wymuszenie staĹ‚ego zakresu AE FPS w Camera2 (np. [30, 30] lub [60, 60])
             enforceFixedAeFpsRange(currentFps)
 
-            // 10. Ponowne podpięcie powierzchni podglądu (SurfaceTexture)
+            // 10. Ponowne podpiÄ™cie powierzchni podglÄ…du (SurfaceTexture)
             attachSharedPreviewIfPossible(camera)
 
-            // 11. Ponowne odświeżenie filtru scoreboardu
+            // 11. Ponowne odĹ›wieĹĽenie filtru scoreboardu
             attachAndRefreshScoreboardFilter(camera)
 
-            // 12. Jeśli transmisja była aktywna, wznów nadawanie RTMP
+            // 12. JeĹ›li transmisja byĹ‚a aktywna, wznĂłw nadawanie RTMP
             if (wasStreaming && !endpoint.isNullOrEmpty()) {
                 try {
                     camera.startStream(endpoint)
@@ -908,9 +917,9 @@ class RootEncoderLiveStreamService(
     }
 
     /**
-     * Przygotowuje enkoder wideo w trybie ultra-niskiego opóźnienia (Zero-Latency / Realtime H.264):
-     * Wymusza AVCProfileBaseline (0 B-frames), iFrameInterval = 1 (GOP 1s)
-     * oraz AVCLevel4 (30fps) / AVCLevel42 (60fps).
+     * Przygotowuje enkoder wideo z preferencją profilu AVCProfileHigh (standard transmisji sportowych / YouTube Live).
+     * W przypadku braku sprzętowej obsługi profilu High na danym urządzeniu, wykonuje automatyczny
+     * kaskadowy fallback do AVCProfileMain, a ostatecznie do AVCProfileBaseline lub domyślnej konfiguracji MediaCodec.
      */
     private fun prepareVideoEncoderWithZeroLatency(
         camera: RtmpCamera2,
@@ -918,7 +927,7 @@ class RootEncoderLiveStreamService(
         baseHeight: Int,
         rotation: Int
     ): Boolean {
-        val iFrameInterval = 1
+        val iFrameInterval = maxOf(1, currentGopSeconds.toInt())
         val targetLevel = if (currentFps >= 60) {
             MediaCodecInfo.CodecProfileLevel.AVCLevel42
         } else {
@@ -931,7 +940,58 @@ class RootEncoderLiveStreamService(
         val safeH = if (rawH == 1080) 1080 else (rawH and 15.inv())
         val safeRotation = if (rotation == 180) 180 else 0
 
-        return camera.prepareVideo(
+        // KROK 1: AVCProfileHigh (CABAC, optymalne dla transmisji sportowej / YouTube Live / wysokiej ostrości)
+        val highPrepared = camera.prepareVideo(
+            safeW,
+            safeH,
+            currentFps,
+            currentVideoBitrate,
+            iFrameInterval,
+            safeRotation,
+            MediaCodecInfo.CodecProfileLevel.AVCProfileHigh,
+            targetLevel
+        ) || camera.prepareVideo(
+            safeW,
+            safeH,
+            currentFps,
+            currentVideoBitrate,
+            iFrameInterval,
+            safeRotation,
+            MediaCodecInfo.CodecProfileLevel.AVCProfileHigh,
+            MediaCodecInfo.CodecProfileLevel.AVCLevel4
+        )
+        if (highPrepared) {
+            Log.i(TAG, "Hardware H.264 encoder initialized with AVCProfileHigh ($safeW x $safeH @ $currentFps fps, GOP=${iFrameInterval}s)")
+            return true
+        }
+
+        // KROK 2: AVCProfileMain (CABAC, wysoka jakość, szeroka kompatybilność)
+        val mainPrepared = camera.prepareVideo(
+            safeW,
+            safeH,
+            currentFps,
+            currentVideoBitrate,
+            iFrameInterval,
+            safeRotation,
+            MediaCodecInfo.CodecProfileLevel.AVCProfileMain,
+            targetLevel
+        ) || camera.prepareVideo(
+            safeW,
+            safeH,
+            currentFps,
+            currentVideoBitrate,
+            iFrameInterval,
+            safeRotation,
+            MediaCodecInfo.CodecProfileLevel.AVCProfileMain,
+            MediaCodecInfo.CodecProfileLevel.AVCLevel4
+        )
+        if (mainPrepared) {
+            Log.i(TAG, "Hardware H.264 encoder initialized with AVCProfileMain ($safeW x $safeH @ $currentFps fps, GOP=${iFrameInterval}s)")
+            return true
+        }
+
+        // KROK 3: AVCProfileBaseline (Fallback dla starszych lub ograniczonych układów MediaCodec)
+        val baselinePrepared = camera.prepareVideo(
             safeW,
             safeH,
             currentFps,
@@ -949,7 +1009,14 @@ class RootEncoderLiveStreamService(
             safeRotation,
             MediaCodecInfo.CodecProfileLevel.AVCProfileBaseline,
             MediaCodecInfo.CodecProfileLevel.AVCLevel31
-        ) || camera.prepareVideo(
+        )
+        if (baselinePrepared) {
+            Log.i(TAG, "Hardware H.264 encoder initialized with AVCProfileBaseline ($safeW x $safeH @ $currentFps fps, GOP=${iFrameInterval}s)")
+            return true
+        }
+
+        // KROK 4: Ostateczny fallback z domyślnym profilem biblioteki RootEncoder
+        val defaultPrepared = camera.prepareVideo(
             safeW,
             safeH,
             currentFps,
@@ -957,13 +1024,17 @@ class RootEncoderLiveStreamService(
             iFrameInterval,
             safeRotation
         )
+        if (defaultPrepared) {
+            Log.i(TAG, "Hardware H.264 encoder initialized with default profile ($safeW x $safeH @ $currentFps fps, GOP=${iFrameInterval}s)")
+        }
+        return defaultPrepared
     }
 
     /**
-     * Wymusza stały zakres FPS (np. [30, 30] lub [60, 60]) w Camera2 (CONTROL_AE_TARGET_FPS_RANGE).
-     * Zapobiega klatkowaniu i gubieniu klatek w słabszym oświetleniu hali sportowej,
-     * w którym auto-ekspozycja domyślnie obniża klatkaż do np. 10-15 fps.
-     * Wykonywane asynchronicznie z pętlą retry oczekującą na gotowość asynchronicznej sesji CameraCaptureSession.
+     * Wymusza staĹ‚y zakres FPS (np. [30, 30] lub [60, 60]) w Camera2 (CONTROL_AE_TARGET_FPS_RANGE).
+     * Zapobiega klatkowaniu i gubieniu klatek w sĹ‚abszym oĹ›wietleniu hali sportowej,
+     * w ktĂłrym auto-ekspozycja domyĹ›lnie obniĹĽa klatkaĹĽ do np. 10-15 fps.
+     * Wykonywane asynchronicznie z pÄ™tlÄ… retry oczekujÄ…cÄ… na gotowoĹ›Ä‡ asynchronicznej sesji CameraCaptureSession.
      */
     private fun enforceFixedAeFpsRange(targetFps: Int) {
         aeFpsJob?.cancel()
@@ -981,7 +1052,7 @@ class RootEncoderLiveStreamService(
 
                 var bestRange: Range<Int>? = null
 
-                // 1. Priorytet: idealnie stały zakres [targetFps, targetFps]
+                // 1. Priorytet: idealnie staĹ‚y zakres [targetFps, targetFps]
                 for (r in supportedFpsList) {
                     if (r.upper == scaledTarget && r.lower == scaledTarget) {
                         bestRange = r
@@ -989,7 +1060,7 @@ class RootEncoderLiveStreamService(
                     }
                 }
 
-                // 2. Jeśli brak idealnego, wybierz zakres o górnym limicie targetFps z najwyższym dolnym limitem
+                // 2. JeĹ›li brak idealnego, wybierz zakres o gĂłrnym limicie targetFps z najwyĹĽszym dolnym limitem
                 if (bestRange == null) {
                     for (r in supportedFpsList) {
                         if (r.upper == scaledTarget) {
@@ -1000,7 +1071,7 @@ class RootEncoderLiveStreamService(
                     }
                 }
 
-                // 3. Fallback: najwęższy zakres zawierający targetFps
+                // 3. Fallback: najwÄ™ĹĽszy zakres zawierajÄ…cy targetFps
                 if (bestRange == null) {
                     var minDiff = Int.MAX_VALUE
                     for (r in supportedFpsList) {
@@ -1031,7 +1102,7 @@ class RootEncoderLiveStreamService(
                 val handlerField = mgrClass.getDeclaredField("cameraHandler").apply { isAccessible = true }
                 val cbField = mgrClass.getDeclaredField("cb").apply { isAccessible = true }
 
-                // Pętla retry: oczekujemy aż asynchroniczna sesja CameraCaptureSession zostanie skompletowana (do 2.5s)
+                // PÄ™tla retry: oczekujemy aĹĽ asynchroniczna sesja CameraCaptureSession zostanie skompletowana (do 2.5s)
                 var attempts = 0
                 while (attempts < 50) {
                     val builder = builderField.get(cameraManager) as? CaptureRequest.Builder
@@ -1071,7 +1142,7 @@ class RootEncoderLiveStreamService(
     }
 
     private var lastScoreboardUploadNs = 0L
-    private val MIN_CLOCK_UPLOAD_INTERVAL_NS = 500_000_000L // Max 2x/s dla zegara, zapobiega przeciążeniu OpenGL
+    private val MIN_CLOCK_UPLOAD_INTERVAL_NS = 500_000_000L // Max 2x/s dla zegara, zapobiega przeciÄ…ĹĽeniu OpenGL
     private var lastOverlayBitmapHash = 0
     private var lastOverlayUploadNs = 0L
 
@@ -1118,8 +1189,8 @@ class RootEncoderLiveStreamService(
 
         val filter = scoreboardFilter ?: return
 
-        // Jeśli zmieniły się punkty, sety, serwujący lub styl - renderujemy i wrzucamy do GL natychmiast.
-        // Jeśli zmienił się tylko zegar meczowy - ograniczamy taktowanie do max 2x/s, eliminując "pipelineFull: too many frames".
+        // JeĹ›li zmieniĹ‚y siÄ™ punkty, sety, serwujÄ…cy lub styl - renderujemy i wrzucamy do GL natychmiast.
+        // JeĹ›li zmieniĹ‚ siÄ™ tylko zegar meczowy - ograniczamy taktowanie do max 2x/s, eliminujÄ…c "pipelineFull: too many frames".
         val now = System.nanoTime()
         val shouldUpload = scoreChanged || styleChanged || (clockChanged && (now - lastScoreboardUploadNs >= MIN_CLOCK_UPLOAD_INTERVAL_NS))
 
@@ -1170,6 +1241,41 @@ class RootEncoderLiveStreamService(
         }
     }
 
+    @Synchronized
+    fun setOverlayVisibility(visible: Boolean) {
+        if (isOverlayVisible != visible) {
+            isOverlayVisible = visible
+            scoreboardFilter?.let { filter ->
+                applyAnchorPositionAndScale(filter, currentAnchorPosition)
+            }
+        }
+    }
+
+    @Synchronized
+    fun setOverlayScale(scale: Float) {
+        val clamped = scale.coerceIn(0.5f, 1.8f)
+        if (overlayScaleFactor != clamped) {
+            overlayScaleFactor = clamped
+            scoreboardFilter?.let { filter ->
+                applyAnchorPositionAndScale(filter, currentAnchorPosition)
+            }
+        }
+    }
+
+    @Synchronized
+    fun setAudioMuted(muted: Boolean) {
+        isAudioMuted = muted
+        try {
+            if (muted) {
+                rtmpCamera2?.disableAudio()
+            } else {
+                rtmpCamera2?.enableAudio()
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "setAudioMuted warning: ${e.message}")
+        }
+    }
+
     /**
      * Calculates OpenGL percentage scale and position (0..100%) for the 6 anchor points:
      * topLeft, topCenter, topRight, bottomLeft, bottomCenter, bottomRight.
@@ -1182,6 +1288,11 @@ class RootEncoderLiveStreamService(
         customWidth: Int = renderer.overlayWidth,
         customHeight: Int = renderer.overlayHeight
     ) {
+        if (!isOverlayVisible) {
+            filter.setScale(0.01f, 0.01f)
+            filter.setPosition(200f, 200f)
+            return
+        }
         val frameW = currentWidth.coerceAtLeast(1).toFloat()
         val frameH = currentHeight.coerceAtLeast(1).toFloat()
         val isPortrait = frameH > frameW
@@ -1189,8 +1300,9 @@ class RootEncoderLiveStreamService(
         val marginX = if (isPortrait) 3.5f else SAFE_MARGIN_X_PERCENT
         val marginY = SAFE_MARGIN_Y_PERCENT
 
-        val scaleX = ((customWidth.toFloat() / frameW) * 100f).coerceIn(5f, 90f)
-        val scaleY = ((customHeight.toFloat() / frameH) * 100f).coerceIn(4f, 50f)
+        val factor = overlayScaleFactor.coerceIn(0.5f, 1.8f)
+        val scaleX = (((customWidth.toFloat() / frameW) * 100f) * factor).coerceIn(5f, 95f)
+        val scaleY = (((customHeight.toFloat() / frameH) * 100f) * factor).coerceIn(4f, 65f)
 
         // 1. Scale first (Sprite.scale adjusts existing translation)
         filter.setScale(scaleX, scaleY)
@@ -1265,7 +1377,7 @@ class RootEncoderLiveStreamService(
         val filter = scoreboardFilter ?: return
         val now = System.nanoTime()
         val bytesHash = bytes.contentHashCode()
-        // Throttling: unikamy wielokrotnego wysyłania identycznej bitmapy w odstępie mniejszym niż 250ms
+        // Throttling: unikamy wielokrotnego wysyĹ‚ania identycznej bitmapy w odstÄ™pie mniejszym niĹĽ 250ms
         if (bytesHash == lastOverlayBitmapHash && (now - lastOverlayUploadNs < 250_000_000L)) {
             return
         }
@@ -1302,7 +1414,7 @@ class RootEncoderLiveStreamService(
                 onSuccess()
             } catch (e: Exception) {
                 Log.e(TAG, "startRecord failed: ${e.message}", e)
-                val msg = e.message ?: "Błąd uruchomienia nagrywania lokalnego MP4"
+                val msg = e.message ?: "BĹ‚Ä…d uruchomienia nagrywania lokalnego MP4"
                 onStatusEvent?.invoke("ERROR", mapOf("error" to msg))
                 onError(msg)
             }
@@ -1342,7 +1454,7 @@ class RootEncoderLiveStreamService(
 
             val videoPrepared = prepareVideoEncoderWithZeroLatency(camera, baseWidth, baseHeight, rotation)
             if (!videoPrepared) {
-                throw IllegalStateException("Sprzętowy enkoder MediaCodec H.264 odrzucił konfigurację ${currentWidth}x${currentHeight}@${currentFps}fps")
+                throw IllegalStateException("SprzÄ™towy enkoder MediaCodec H.264 odrzuciĹ‚ konfiguracjÄ™ ${currentWidth}x${currentHeight}@${currentFps}fps")
             }
 
             camera.prepareAudio(
@@ -1450,7 +1562,7 @@ class RootEncoderLiveStreamService(
                 onSuccess(path)
             } catch (e: Exception) {
                 Log.e(TAG, "stopRecord failed: ${e.message}", e)
-                val msg = e.message ?: "Błąd zatrzymania nagrywania"
+                val msg = e.message ?: "BĹ‚Ä…d zatrzymania nagrywania"
                 onError(msg)
             }
         }
@@ -1463,6 +1575,79 @@ class RootEncoderLiveStreamService(
             } catch (e: Exception) {
                 Log.w(TAG, "switchCamera error: ${e.message}")
             }
+        }
+    }
+
+    fun setZoom(level: Float) {
+        scope.launch {
+            try {
+                rtmpCamera2?.setZoom(level.coerceIn(1.0f, 8.0f))
+            } catch (e: Exception) {
+                Log.w(TAG, "setZoom error: ${e.message}")
+            }
+        }
+    }
+
+    fun setTorch(enabled: Boolean) {
+        scope.launch {
+            try {
+                val camera = rtmpCamera2 ?: return@launch
+                if (enabled) {
+                    camera.enableLantern()
+                } else {
+                    camera.disableLantern()
+                }
+            } catch (e: Exception) {
+                Log.w(TAG, "setTorch error: ${e.message}")
+            }
+        }
+    }
+
+    fun capturePreviewJpeg(
+        quality: Int = 55,
+        maxWidth: Int = 854,
+        onResult: (ByteArray?) -> Unit
+    ) {
+        val camera = rtmpCamera2
+        if (camera == null || (!isStreamingActive && !isRecordingActive && !camera.isOnPreview)) {
+            onResult(null)
+            return
+        }
+        try {
+            camera.glInterface.takePhoto { bitmap ->
+                if (bitmap == null) {
+                    onResult(null)
+                    return@takePhoto
+                }
+                scope.launch(Dispatchers.Default) {
+                    try {
+                        val scaled = if (bitmap.width > maxWidth && maxWidth > 0) {
+                            val ratio = maxWidth.toFloat() / bitmap.width.toFloat()
+                            val targetH = (bitmap.height * ratio).toInt().coerceAtLeast(1)
+                            android.graphics.Bitmap.createScaledBitmap(bitmap, maxWidth, targetH, true)
+                        } else {
+                            bitmap
+                        }
+                        val out = java.io.ByteArrayOutputStream()
+                        scaled.compress(
+                            android.graphics.Bitmap.CompressFormat.JPEG,
+                            quality.coerceIn(20, 95),
+                            out
+                        )
+                        if (scaled !== bitmap) {
+                            scaled.recycle()
+                        }
+                        bitmap.recycle()
+                        onResult(out.toByteArray())
+                    } catch (e: Exception) {
+                        Log.w(TAG, "capturePreviewJpeg compress error: ${e.message}")
+                        onResult(null)
+                    }
+                }
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "capturePreviewJpeg error: ${e.message}")
+            onResult(null)
         }
     }
 
@@ -1496,7 +1681,7 @@ class RootEncoderLiveStreamService(
         if (!isRecordingActive && rtmpCamera2?.isRecording != true) {
             delay(200)
         }
-        onStatusEvent?.invoke("DISCONNECTED", mapOf("details" to "Transmisja zakończona"))
+        onStatusEvent?.invoke("DISCONNECTED", mapOf("details" to "Transmisja zakoĹ„czona"))
     }
 
     fun release() {
@@ -1543,7 +1728,7 @@ class RootEncoderLiveStreamService(
         Log.i(TAG, "RTMP connection started: $url")
         onStatusEvent?.invoke(
             "CONNECTING",
-            mapOf("details" to "Łączenie z serwerem RTMP...")
+            mapOf("details" to "ĹÄ…czenie z serwerem RTMP...")
         )
     }
 
@@ -1556,7 +1741,7 @@ class RootEncoderLiveStreamService(
         onStatusEvent?.invoke(
             "CONNECTED",
             mapOf(
-                "details" to "Połączono z serwerem nadawczym (MediaCodec + OpenGL)",
+                "details" to "PoĹ‚Ä…czono z serwerem nadawczym (MediaCodec + OpenGL)",
                 "bitrate" to currentVideoBitrate,
                 "fps" to currentFps,
                 "width" to currentWidth,
@@ -1584,7 +1769,7 @@ class RootEncoderLiveStreamService(
                     "attempt" to retryCount,
                     "maxAttempts" to maxRetries,
                     "delayMs" to delayMs,
-                    "details" to "Błąd połączenia ($reason). Ponawianie $retryCount/$maxRetries..."
+                    "details" to "BĹ‚Ä…d poĹ‚Ä…czenia ($reason). Ponawianie $retryCount/$maxRetries..."
                 )
             )
             reconnectJob?.cancel()
@@ -1604,7 +1789,7 @@ class RootEncoderLiveStreamService(
             } catch (_: Exception) {}
             onStatusEvent?.invoke(
                 "ERROR",
-                mapOf("error" to "Błąd połączenia RTMP: $reason")
+                mapOf("error" to "BĹ‚Ä…d poĹ‚Ä…czenia RTMP: $reason")
             )
         }
     }
@@ -1638,7 +1823,7 @@ class RootEncoderLiveStreamService(
         }
         onStatusEvent?.invoke(
             "DISCONNECTED",
-            mapOf("details" to "Rozłączono z serwerem RTMP")
+            mapOf("details" to "RozĹ‚Ä…czono z serwerem RTMP")
         )
     }
 
@@ -1647,7 +1832,7 @@ class RootEncoderLiveStreamService(
         isStreamingActive = false
         onStatusEvent?.invoke(
             "ERROR",
-            mapOf("error" to "Błąd autoryzacji klucza strumienia RTMP")
+            mapOf("error" to "BĹ‚Ä…d autoryzacji klucza strumienia RTMP")
         )
     }
 

@@ -31,6 +31,8 @@ class StreamerProvider extends ChangeNotifier {
   bool _useThreeLetterAcronyms = false;
   bool _showServeIndicator = true;
   bool _showTimeoutCountdown = true;
+  bool _isOverlayVisible = true;
+  double _overlayScale = 1.0;
   String _maskedStreamKey = 'Brak klucza';
 
   StreamTelemetry _telemetry = StreamTelemetry(timestamp: DateTime.now());
@@ -64,6 +66,9 @@ class StreamerProvider extends ChangeNotifier {
   bool get useThreeLetterAcronyms => _useThreeLetterAcronyms;
   bool get showServeIndicator => _showServeIndicator;
   bool get showTimeoutCountdown => _showTimeoutCountdown;
+  bool get isOverlayVisible => _isOverlayVisible;
+  double get overlayScale => _overlayScale;
+  bool get isAudioMuted => _config.isAudioMuted;
   String get maskedStreamKey => _maskedStreamKey;
 
   void _initListeners() {
@@ -140,9 +145,19 @@ class StreamerProvider extends ChangeNotifier {
     final oldWidth = _config.width;
     final oldHeight = _config.height;
     final oldBitrate = _config.videoBitrate;
+    final oldAudioMuted = _config.isAudioMuted;
     _config = config;
     _destination = config.toStreamingDestination();
+    _scoreboardStyle = config.scoreboardStyle;
+    if (config.streamKey.trim().isNotEmpty) {
+      _maskedStreamKey = SecureStorageService.maskCredential(config.streamKey.trim());
+    } else if (config.credentialReference.isNotEmpty) {
+      _maskedStreamKey = SecureStorageService.maskCredential(config.credentialReference);
+    }
     unawaited(config.saveToPreferences());
+    if (oldAudioMuted != config.isAudioMuted) {
+      _streamingService.setAudioMuted(config.isAudioMuted);
+    }
     if ((oldFps != config.fps ||
             oldWidth != config.width ||
             oldHeight != config.height ||
@@ -152,6 +167,14 @@ class StreamerProvider extends ChangeNotifier {
             _streamingState == StreamingState.reconnecting)) {
       unawaited(_streamingService.reconfigureStream(config));
     }
+    notifyListeners();
+  }
+
+  void setServerUrl(String url) {
+    if (url.trim().isEmpty) return;
+    _config = _config.copyWith(serverUrl: url.trim());
+    _destination = _destination.copyWith(serverUrl: url.trim());
+    unawaited(_config.saveToPreferences());
     notifyListeners();
   }
 
@@ -233,6 +256,79 @@ class StreamerProvider extends ChangeNotifier {
     if (_currentSession != null) {
       updateMatchSession(_currentSession!);
     }
+    notifyListeners();
+  }
+
+  void toggleOverlayVisibility(bool value) {
+    _isOverlayVisible = value;
+    _streamingService.setOverlayVisibility(value);
+    if (_currentSession != null) {
+      updateMatchSession(_currentSession!);
+    }
+    notifyListeners();
+  }
+
+  void setOverlayScale(double scale) {
+    _overlayScale = scale.clamp(0.5, 1.8);
+    _streamingService.setOverlayScale(_overlayScale);
+    if (_currentSession != null) {
+      updateMatchSession(_currentSession!);
+    }
+    notifyListeners();
+  }
+
+  void toggleAudioMuted(bool muted) {
+    _config = _config.copyWith(isAudioMuted: muted);
+    unawaited(_config.saveToPreferences());
+    _streamingService.setAudioMuted(muted);
+    notifyListeners();
+  }
+
+  ScoreboardBurnInState buildOverlayBurnInState(MatchSession session) {
+    return VolleyballScoreboardState.fromMatchSession(
+      session,
+      anchorPosition: _config.anchorPosition,
+      matchClock: _lastMatchClock,
+      useShortNames: _useThreeLetterAcronyms,
+      style: _scoreboardStyle,
+      isOverlayVisible: _isOverlayVisible,
+      scale: _overlayScale,
+    );
+  }
+
+  void applyRemoteOverlayConfig(
+    ScoreboardBurnInState overlayState, {
+    bool? useThreeLetterAcronyms,
+    bool? showServeIndicator,
+    bool? showTimeoutCountdown,
+  }) {
+    _scoreboardStyle = overlayState.style;
+    _isOverlayVisible = overlayState.isOverlayVisible;
+    _overlayScale = overlayState.scale.clamp(0.5, 1.8);
+    if (useThreeLetterAcronyms != null) {
+      _useThreeLetterAcronyms = useThreeLetterAcronyms;
+    }
+    if (showServeIndicator != null) {
+      _showServeIndicator = showServeIndicator;
+    }
+    if (showTimeoutCountdown != null) {
+      _showTimeoutCountdown = showTimeoutCountdown;
+    }
+    _config = _config.copyWith(
+      anchorPosition: overlayState.anchorPosition,
+      scoreboardStyle: overlayState.style,
+    );
+    unawaited(_config.saveToPreferences());
+    _streamingService.setScoreboardPosition(overlayState.anchorPosition);
+    _streamingService.setScoreboardStyle(overlayState.style);
+    _streamingService.setOverlayVisibility(_isOverlayVisible);
+    _streamingService.setOverlayScale(_overlayScale);
+    unawaited(
+      _streamingService.nativeBridge.updateScoreboard(
+        overlayState,
+        force: true,
+      ),
+    );
     notifyListeners();
   }
 
@@ -323,6 +419,8 @@ class StreamerProvider extends ChangeNotifier {
         matchClock: _lastMatchClock,
         useShortNames: _useThreeLetterAcronyms,
         style: _scoreboardStyle,
+        isOverlayVisible: _isOverlayVisible,
+        scale: _overlayScale,
       );
     }
   }

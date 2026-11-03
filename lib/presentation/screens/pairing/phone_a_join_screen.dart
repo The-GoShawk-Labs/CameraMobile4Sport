@@ -98,6 +98,10 @@ class _PhoneAJoinScreenState extends State<PhoneAJoinScreen> with SingleTickerPr
     final p2pProvider = context.read<P2PConnectionProvider>();
 
     try {
+      await _scannerController.stop();
+    } catch (_) {}
+
+    try {
       await cameraProvider.connectToScorer(data.code);
       await p2pProvider.joinWithPairingData(
         data,
@@ -120,6 +124,10 @@ class _PhoneAJoinScreenState extends State<PhoneAJoinScreen> with SingleTickerPr
 
     final cameraProvider = context.read<CameraProvider>();
     final p2pProvider = context.read<P2PConnectionProvider>();
+
+    try {
+      await _scannerController.stop();
+    } catch (_) {}
 
     final parsed = PairingSchemeHelper.parse(codeOrUri);
     final host = (parsed != null && parsed.host != PairingSchemeHelper.fallbackHost)

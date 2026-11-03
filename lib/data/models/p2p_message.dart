@@ -1,10 +1,19 @@
 import 'dart:convert';
+import 'package:volleylive/domain/models/camera_config.dart';
+import 'package:volleylive/domain/models/scoreboard_burn_in_state.dart';
+import 'package:volleylive/domain/models/streaming_config.dart';
 
 /// Typy komunikatów protokołu P2P
 enum P2PMessageType {
   scoreUpdate,
   cameraControl,
   recorderControl,
+  updateCameraConfig,
+  commandRecording,
+  updateStreamConfig,
+  commandStream,
+  updateOverlayConfig,
+  phoneAStatusSync,
   heartbeat,
   heartbeatAck,
   syncState,
@@ -239,6 +248,116 @@ class P2PMessage {
       },
     );
   }
+
+  factory P2PMessage.updateCameraConfig({
+    required String senderRole,
+    required CameraConfig config,
+    bool switchLensDirection = false,
+    bool switchCameraLensDirection = false,
+    bool? torchOn,
+  }) {
+    final map = config.toJson();
+    if (switchLensDirection || switchCameraLensDirection) {
+      map['switchLensDirection'] = true;
+      map['switchCameraLensDirection'] = true;
+    }
+    if (torchOn != null) map['torchOn'] = torchOn;
+    return P2PMessage(
+      id: 'cam_cfg_${DateTime.now().millisecondsSinceEpoch}',
+      type: P2PMessageType.updateCameraConfig,
+      senderRole: senderRole,
+      timestamp: DateTime.now().millisecondsSinceEpoch,
+      payload: map,
+    );
+  }
+
+  factory P2PMessage.commandRecording({
+    required String senderRole,
+    required String action, // 'start' | 'stop'
+    String? recordingType,
+    String? storageFolder,
+    CameraConfig? cameraConfig,
+  }) {
+    return P2PMessage(
+      id: 'cmd_rec_${DateTime.now().millisecondsSinceEpoch}',
+      type: P2PMessageType.commandRecording,
+      senderRole: senderRole,
+      timestamp: DateTime.now().millisecondsSinceEpoch,
+      payload: {
+        'action': action,
+        'isRecording': action == 'start',
+        'recordingType': ?recordingType,
+        'storageFolder': ?storageFolder,
+        if (cameraConfig != null) 'cameraConfig': cameraConfig.toJson(),
+      },
+    );
+  }
+
+  factory P2PMessage.updateStreamConfig({
+    required String senderRole,
+    required StreamingConfig config,
+  }) {
+    return P2PMessage(
+      id: 'stream_cfg_${DateTime.now().millisecondsSinceEpoch}',
+      type: P2PMessageType.updateStreamConfig,
+      senderRole: senderRole,
+      timestamp: DateTime.now().millisecondsSinceEpoch,
+      payload: config.toMap(),
+    );
+  }
+
+  factory P2PMessage.commandStream({
+    required String senderRole,
+    required String action, // 'start' | 'stop'
+    StreamingConfig? config,
+  }) {
+    return P2PMessage(
+      id: 'cmd_stream_${DateTime.now().millisecondsSinceEpoch}',
+      type: P2PMessageType.commandStream,
+      senderRole: senderRole,
+      timestamp: DateTime.now().millisecondsSinceEpoch,
+      payload: {
+        'action': action,
+        'isStreaming': action == 'start',
+        if (config != null) 'config': config.toMap(),
+      },
+    );
+  }
+
+  factory P2PMessage.updateOverlayConfig({
+    required String senderRole,
+    required ScoreboardBurnInState overlayState,
+    bool? useThreeLetterAcronyms,
+    bool? showServeIndicator,
+    bool? showTimeoutCountdown,
+  }) {
+    final map = overlayState.toMap();
+    if (useThreeLetterAcronyms != null) {
+      map['useThreeLetterAcronyms'] = useThreeLetterAcronyms;
+    }
+    if (showServeIndicator != null) map['showServeIndicator'] = showServeIndicator;
+    if (showTimeoutCountdown != null) map['showTimeoutCountdown'] = showTimeoutCountdown;
+    return P2PMessage(
+      id: 'ovl_cfg_${DateTime.now().millisecondsSinceEpoch}',
+      type: P2PMessageType.updateOverlayConfig,
+      senderRole: senderRole,
+      timestamp: DateTime.now().millisecondsSinceEpoch,
+      payload: map,
+    );
+  }
+
+  factory P2PMessage.phoneAStatusSync({
+    required String senderRole,
+    required PhoneAStatusSyncPayload statusPayload,
+  }) {
+    return P2PMessage(
+      id: 'status_sync_${DateTime.now().millisecondsSinceEpoch}',
+      type: P2PMessageType.phoneAStatusSync,
+      senderRole: senderRole,
+      timestamp: DateTime.now().millisecondsSinceEpoch,
+      payload: statusPayload.toMap(),
+    );
+  }
 }
 
 /// DTO ładunku stanu wyniku meczu
@@ -351,3 +470,51 @@ class CameraControlPayload {
     );
   }
 }
+
+/// DTO zwrotnej synchronizacji statusu Phone A (Kamera) -> Phone B (Sędzia)
+class PhoneAStatusSyncPayload {
+  final bool isRecording;
+  final bool isStreaming;
+  final int recordingDurationSeconds;
+  final int streamBitrateKbps;
+  final int streamFps;
+  final bool isOverlayVisible;
+  final String? errorMessage;
+  final int batteryLevel;
+
+  const PhoneAStatusSyncPayload({
+    required this.isRecording,
+    required this.isStreaming,
+    this.recordingDurationSeconds = 0,
+    this.streamBitrateKbps = 0,
+    this.streamFps = 30,
+    this.isOverlayVisible = true,
+    this.errorMessage,
+    this.batteryLevel = 85,
+  });
+
+  Map<String, dynamic> toMap() => {
+    'isRecording': isRecording,
+    'isStreaming': isStreaming,
+    'recordingDuration': recordingDurationSeconds,
+    'streamBitrate': streamBitrateKbps,
+    'streamFps': streamFps,
+    'isOverlayVisible': isOverlayVisible,
+    if (errorMessage != null) 'errorMessage': errorMessage,
+    'batteryLevel': batteryLevel,
+  };
+
+  factory PhoneAStatusSyncPayload.fromMap(Map<String, dynamic> map) {
+    return PhoneAStatusSyncPayload(
+      isRecording: map['isRecording'] as bool? ?? false,
+      isStreaming: map['isStreaming'] as bool? ?? false,
+      recordingDurationSeconds: (map['recordingDuration'] as num?)?.toInt() ?? 0,
+      streamBitrateKbps: (map['streamBitrate'] as num?)?.toInt() ?? 0,
+      streamFps: (map['streamFps'] as num?)?.toInt() ?? 30,
+      isOverlayVisible: map['isOverlayVisible'] as bool? ?? true,
+      errorMessage: map['errorMessage'] as String?,
+      batteryLevel: (map['batteryLevel'] as num?)?.toInt() ?? 85,
+    );
+  }
+}
+

@@ -1,9 +1,11 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:volleylive/core/theme/app_theme.dart';
 import 'package:volleylive/domain/models/scoreboard_burn_in_state.dart';
 import 'package:volleylive/domain/models/streaming_config.dart';
 import 'package:volleylive/presentation/providers/match_provider.dart';
+import 'package:volleylive/presentation/providers/p2p_connection_provider.dart';
 import 'package:volleylive/presentation/providers/streamer_provider.dart';
 import 'package:volleylive/presentation/widgets/scoreboard_overlay.dart';
 
@@ -19,6 +21,23 @@ class _ScoreboardCustomizerModalState extends State<ScoreboardCustomizerModal> {
   late TextEditingController _teamAShortController;
   late TextEditingController _teamBController;
   late TextEditingController _teamBShortController;
+
+  void _syncOverlayToPhoneA(
+    P2PConnectionProvider p2p,
+    StreamerProvider streamer,
+    MatchProvider match,
+  ) {
+    if (p2p.isSinglePhoneMode) return;
+    final state = streamer.buildOverlayBurnInState(match.session);
+    unawaited(
+      p2p.sendUpdateOverlayConfig(
+        state,
+        useThreeLetterAcronyms: streamer.useThreeLetterAcronyms,
+        showServeIndicator: streamer.showServeIndicator,
+        showTimeoutCountdown: streamer.showTimeoutCountdown,
+      ),
+    );
+  }
 
   @override
   void initState() {
@@ -43,6 +62,7 @@ class _ScoreboardCustomizerModalState extends State<ScoreboardCustomizerModal> {
   Widget build(BuildContext context) {
     final streamer = context.watch<StreamerProvider>();
     final match = context.watch<MatchProvider>();
+    final p2p = context.watch<P2PConnectionProvider>();
     final mediaQuery = MediaQuery.of(context);
     final isLandscape = mediaQuery.orientation == Orientation.landscape;
 
@@ -198,9 +218,73 @@ class _ScoreboardCustomizerModalState extends State<ScoreboardCustomizerModal> {
                         context,
                         streamer.scoreboardAnchorPosition,
                         streamer,
+                        p2p,
+                        match,
                       ),
 
                       const SizedBox(height: 16),
+
+                      // 2B. WIDOCZNOŚĆ I SKALA NAKŁADKI NA STRUMIENIU
+                      SwitchListTile(
+                        contentPadding: EdgeInsets.zero,
+                        title: const Text(
+                          'Widoczność tablicy wyników na strumieniu (Overlay)',
+                          style: TextStyle(
+                            color: Colors.white,
+                            fontSize: 13,
+                            fontWeight: FontWeight.bold,
+                          ),
+                        ),
+                        subtitle: Text(
+                          streamer.isOverlayVisible
+                              ? 'Tablica wyników aktywna w obrazie kamery i RTMP'
+                              : 'Tablica ukryta (Czysty kadr / Clean Feed)',
+                          style: TextStyle(
+                            color: streamer.isOverlayVisible ? AppTheme.greenLive : AppTheme.amberAccent,
+                            fontSize: 11,
+                          ),
+                        ),
+                        value: streamer.isOverlayVisible,
+                        activeThumbColor: AppTheme.greenLive,
+                        onChanged: (val) {
+                          streamer.toggleOverlayVisibility(val);
+                          _syncOverlayToPhoneA(p2p, streamer, match);
+                        },
+                      ),
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          const Text(
+                            'Skala tablicy wyników:',
+                            style: TextStyle(
+                              color: AppTheme.textSecondary,
+                              fontSize: 12,
+                              fontWeight: FontWeight.bold,
+                            ),
+                          ),
+                          Text(
+                            '${(streamer.overlayScale * 100).round()}%',
+                            style: const TextStyle(
+                              color: AppTheme.cyanAccent,
+                              fontSize: 12,
+                              fontWeight: FontWeight.bold,
+                            ),
+                          ),
+                        ],
+                      ),
+                      Slider(
+                        value: streamer.overlayScale.clamp(0.5, 1.5),
+                        min: 0.5,
+                        max: 1.5,
+                        divisions: 10,
+                        activeColor: AppTheme.cyanAccent,
+                        onChanged: (val) {
+                          streamer.setOverlayScale(val);
+                          _syncOverlayToPhoneA(p2p, streamer, match);
+                        },
+                      ),
+
+                      const SizedBox(height: 12),
 
                       // 3. MOTYW SCOREBOARDU
                       const Text(
@@ -229,7 +313,10 @@ class _ScoreboardCustomizerModalState extends State<ScoreboardCustomizerModal> {
                                 fontSize: 12,
                               ),
                               onSelected: (val) {
-                                if (val) streamer.setScoreboardStyle(style);
+                                if (val) {
+                                  streamer.setScoreboardStyle(style);
+                                  _syncOverlayToPhoneA(p2p, streamer, match);
+                                }
                               },
                             ),
                           );
@@ -253,12 +340,21 @@ class _ScoreboardCustomizerModalState extends State<ScoreboardCustomizerModal> {
                         nameController: _teamAController,
                         shortController: _teamAShortController,
                         currentColor: match.session.teamAColor,
-                        onNameChanged: (val) => match.updateTeamsInfo(teamA: val),
-                        onShortChanged: (val) => match.updateTeamsInfo(teamAShort: val),
-                        onColorChanged: (c) => match.updateTeamColors(
-                          colorA: c,
-                          colorB: match.session.teamBColor,
-                        ),
+                        onNameChanged: (val) {
+                          match.updateTeamsInfo(teamA: val);
+                          _syncOverlayToPhoneA(p2p, streamer, match);
+                        },
+                        onShortChanged: (val) {
+                          match.updateTeamsInfo(teamAShort: val);
+                          _syncOverlayToPhoneA(p2p, streamer, match);
+                        },
+                        onColorChanged: (c) {
+                          match.updateTeamColors(
+                            colorA: c,
+                            colorB: match.session.teamBColor,
+                          );
+                          _syncOverlayToPhoneA(p2p, streamer, match);
+                        },
                       ),
                       const SizedBox(height: 10),
                       _buildTeamEditorCard(
@@ -266,12 +362,21 @@ class _ScoreboardCustomizerModalState extends State<ScoreboardCustomizerModal> {
                         nameController: _teamBController,
                         shortController: _teamBShortController,
                         currentColor: match.session.teamBColor,
-                        onNameChanged: (val) => match.updateTeamsInfo(teamB: val),
-                        onShortChanged: (val) => match.updateTeamsInfo(teamBShort: val),
-                        onColorChanged: (c) => match.updateTeamColors(
-                          colorA: match.session.teamAColor,
-                          colorB: c,
-                        ),
+                        onNameChanged: (val) {
+                          match.updateTeamsInfo(teamB: val);
+                          _syncOverlayToPhoneA(p2p, streamer, match);
+                        },
+                        onShortChanged: (val) {
+                          match.updateTeamsInfo(teamBShort: val);
+                          _syncOverlayToPhoneA(p2p, streamer, match);
+                        },
+                        onColorChanged: (c) {
+                          match.updateTeamColors(
+                            colorA: match.session.teamAColor,
+                            colorB: c,
+                          );
+                          _syncOverlayToPhoneA(p2p, streamer, match);
+                        },
                       ),
 
                       const SizedBox(height: 14),
@@ -293,7 +398,10 @@ class _ScoreboardCustomizerModalState extends State<ScoreboardCustomizerModal> {
                         ),
                         value: streamer.useThreeLetterAcronyms,
                         activeThumbColor: AppTheme.cyanAccent,
-                        onChanged: streamer.toggleThreeLetterAcronyms,
+                        onChanged: (val) {
+                          streamer.toggleThreeLetterAcronyms(val);
+                          _syncOverlayToPhoneA(p2p, streamer, match);
+                        },
                       ),
                       SwitchListTile(
                         contentPadding: EdgeInsets.zero,
@@ -303,7 +411,10 @@ class _ScoreboardCustomizerModalState extends State<ScoreboardCustomizerModal> {
                         ),
                         value: streamer.showServeIndicator,
                         activeThumbColor: AppTheme.cyanAccent,
-                        onChanged: streamer.toggleServeIndicator,
+                        onChanged: (val) {
+                          streamer.toggleServeIndicator(val);
+                          _syncOverlayToPhoneA(p2p, streamer, match);
+                        },
                       ),
                       SwitchListTile(
                         contentPadding: EdgeInsets.zero,
@@ -313,7 +424,10 @@ class _ScoreboardCustomizerModalState extends State<ScoreboardCustomizerModal> {
                         ),
                         value: streamer.showTimeoutCountdown,
                         activeThumbColor: AppTheme.cyanAccent,
-                        onChanged: streamer.toggleTimeoutCountdown,
+                        onChanged: (val) {
+                          streamer.toggleTimeoutCountdown(val);
+                          _syncOverlayToPhoneA(p2p, streamer, match);
+                        },
                       ),
                     ],
                   ),
@@ -332,7 +446,14 @@ class _ScoreboardCustomizerModalState extends State<ScoreboardCustomizerModal> {
     BuildContext context,
     ScoreboardAnchorPosition current,
     StreamerProvider streamer,
+    P2PConnectionProvider p2p,
+    MatchProvider match,
   ) {
+    void selectPos(ScoreboardAnchorPosition pos) {
+      streamer.setScoreboardAnchorPosition(pos);
+      _syncOverlayToPhoneA(p2p, streamer, match);
+    }
+
     return Container(
       padding: const EdgeInsets.all(8),
       decoration: BoxDecoration(
@@ -349,7 +470,7 @@ class _ScoreboardCustomizerModalState extends State<ScoreboardCustomizerModal> {
                 icon: Icons.north_west,
                 pos: ScoreboardAnchorPosition.topLeft,
                 selected: current == ScoreboardAnchorPosition.topLeft,
-                onTap: () => streamer.setScoreboardAnchorPosition(ScoreboardAnchorPosition.topLeft),
+                onTap: () => selectPos(ScoreboardAnchorPosition.topLeft),
               ),
               const SizedBox(width: 6),
               _buildAnchorZoneTile(
@@ -357,7 +478,7 @@ class _ScoreboardCustomizerModalState extends State<ScoreboardCustomizerModal> {
                 icon: Icons.north,
                 pos: ScoreboardAnchorPosition.topCenter,
                 selected: current == ScoreboardAnchorPosition.topCenter,
-                onTap: () => streamer.setScoreboardAnchorPosition(ScoreboardAnchorPosition.topCenter),
+                onTap: () => selectPos(ScoreboardAnchorPosition.topCenter),
               ),
               const SizedBox(width: 6),
               _buildAnchorZoneTile(
@@ -365,7 +486,7 @@ class _ScoreboardCustomizerModalState extends State<ScoreboardCustomizerModal> {
                 icon: Icons.north_east,
                 pos: ScoreboardAnchorPosition.topRight,
                 selected: current == ScoreboardAnchorPosition.topRight,
-                onTap: () => streamer.setScoreboardAnchorPosition(ScoreboardAnchorPosition.topRight),
+                onTap: () => selectPos(ScoreboardAnchorPosition.topRight),
               ),
             ],
           ),
@@ -377,7 +498,7 @@ class _ScoreboardCustomizerModalState extends State<ScoreboardCustomizerModal> {
                 icon: Icons.south_west,
                 pos: ScoreboardAnchorPosition.bottomLeft,
                 selected: current == ScoreboardAnchorPosition.bottomLeft,
-                onTap: () => streamer.setScoreboardAnchorPosition(ScoreboardAnchorPosition.bottomLeft),
+                onTap: () => selectPos(ScoreboardAnchorPosition.bottomLeft),
               ),
               const SizedBox(width: 6),
               _buildAnchorZoneTile(
@@ -385,7 +506,7 @@ class _ScoreboardCustomizerModalState extends State<ScoreboardCustomizerModal> {
                 icon: Icons.south,
                 pos: ScoreboardAnchorPosition.bottomCenter,
                 selected: current == ScoreboardAnchorPosition.bottomCenter,
-                onTap: () => streamer.setScoreboardAnchorPosition(ScoreboardAnchorPosition.bottomCenter),
+                onTap: () => selectPos(ScoreboardAnchorPosition.bottomCenter),
               ),
               const SizedBox(width: 6),
               _buildAnchorZoneTile(
@@ -393,7 +514,7 @@ class _ScoreboardCustomizerModalState extends State<ScoreboardCustomizerModal> {
                 icon: Icons.south_east,
                 pos: ScoreboardAnchorPosition.bottomRight,
                 selected: current == ScoreboardAnchorPosition.bottomRight,
-                onTap: () => streamer.setScoreboardAnchorPosition(ScoreboardAnchorPosition.bottomRight),
+                onTap: () => selectPos(ScoreboardAnchorPosition.bottomRight),
               ),
             ],
           ),

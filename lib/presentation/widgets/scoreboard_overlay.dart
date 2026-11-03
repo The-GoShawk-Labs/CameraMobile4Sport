@@ -32,6 +32,7 @@ class ScoreboardOverlay extends StatelessWidget {
   final bool animate;
   final bool isStandaloneCard;
   final bool useThreeLetterAcronyms;
+  final double topOffset;
 
   const ScoreboardOverlay({
     super.key,
@@ -49,6 +50,7 @@ class ScoreboardOverlay extends StatelessWidget {
     this.animate = true,
     this.isStandaloneCard = false,
     this.useThreeLetterAcronyms = false,
+    this.topOffset = 0.0,
   });
 
   String _formatMatchTime(Duration? duration) {
@@ -156,8 +158,11 @@ class ScoreboardOverlay extends StatelessWidget {
         final cardH = cardW * (baseHeight / effectiveBaseWidth);
 
         // Bezpieczne marginesy telewizyjne (Broadcast Safe Margin) wewnątrz aktywnego kadru wideo
+        final isTopAnchor = anchorPosition == ScoreboardAnchorPosition.topLeft ||
+            anchorPosition == ScoreboardAnchorPosition.topCenter ||
+            anchorPosition == ScoreboardAnchorPosition.topRight;
         final marginX = videoW * (isPortraitVideo ? 0.035 : ScoreboardAnchorPosition.safeMarginX);
-        final marginY = videoH * ScoreboardAnchorPosition.safeMarginY;
+        final marginY = videoH * ScoreboardAnchorPosition.safeMarginY + (isTopAnchor ? topOffset : 0.0);
 
         double left;
         double top;
@@ -194,7 +199,7 @@ class ScoreboardOverlay extends StatelessWidget {
         final maxLeft = (offsetX + videoW - cardW) > minLeft
             ? (offsetX + videoW - cardW)
             : minLeft;
-        final minTop = offsetY;
+        final minTop = offsetY + (isTopAnchor ? topOffset : 0.0);
         final maxTop = (offsetY + videoH - cardH) > minTop
             ? (offsetY + videoH - cardH)
             : minTop;
@@ -212,7 +217,7 @@ class ScoreboardOverlay extends StatelessWidget {
               height: cardH,
               child: RepaintBoundary(
                 child: FittedBox(
-                  fit: BoxFit.fill,
+                  fit: BoxFit.scaleDown,
                   child: SizedBox(
                     width: effectiveBaseWidth,
                     height: baseHeight,

@@ -65,7 +65,9 @@ class _PhoneBScorerScreenState extends State<PhoneBScorerScreen>
     try {
       final p2p = context.read<P2PConnectionProvider>();
       final camera = context.read<CameraProvider>();
-      final isStreamingLive = NativeStreamBurnerBridge().isStreaming || NativeStreamBurnerBridge().isRecording;
+      final isStreamingLive =
+          NativeStreamBurnerBridge().isStreaming ||
+          NativeStreamBurnerBridge().isRecording;
 
       HapticFeedback.mediumImpact();
       await p2p.switchToSoloMode();
@@ -73,7 +75,9 @@ class _PhoneBScorerScreenState extends State<PhoneBScorerScreen>
         _showLocalCameraPreview = true;
       });
 
-      if (!isStreamingLive && !camera.isCameraInitialized && !camera.isSimulationMode) {
+      if (!isStreamingLive &&
+          !camera.isCameraInitialized &&
+          !camera.isSimulationMode) {
         await camera.initializeCamera();
       }
 
@@ -88,7 +92,11 @@ class _PhoneBScorerScreenState extends State<PhoneBScorerScreen>
                 Expanded(
                   child: Text(
                     'Aktywowano Tryb Solo (Kamera Lokalna). Wynik meczu zachowany!',
-                    style: TextStyle(color: Colors.black, fontWeight: FontWeight.bold, fontSize: 12),
+                    style: TextStyle(
+                      color: Colors.black,
+                      fontWeight: FontWeight.bold,
+                      fontSize: 12,
+                    ),
                   ),
                 ),
               ],
@@ -145,12 +153,20 @@ class _PhoneBScorerScreenState extends State<PhoneBScorerScreen>
         ),
         title: const Row(
           children: [
-            Icon(Icons.warning_amber_rounded, color: AppTheme.amberAccent, size: 22),
+            Icon(
+              Icons.warning_amber_rounded,
+              color: AppTheme.amberAccent,
+              size: 22,
+            ),
             SizedBox(width: 8),
             Expanded(
               child: Text(
                 'Awaryjne przełączenie na Solo',
-                style: TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.bold),
+                style: TextStyle(
+                  color: Colors.white,
+                  fontSize: 16,
+                  fontWeight: FontWeight.bold,
+                ),
               ),
             ),
           ],
@@ -175,7 +191,10 @@ class _PhoneBScorerScreenState extends State<PhoneBScorerScreen>
         actions: [
           TextButton(
             onPressed: () => Navigator.of(ctx).pop(false),
-            child: const Text('ANULUJ', style: TextStyle(color: Colors.white60)),
+            child: const Text(
+              'ANULUJ',
+              style: TextStyle(color: Colors.white60),
+            ),
           ),
           ElevatedButton.icon(
             onPressed: () => Navigator.of(ctx).pop(true),
@@ -184,7 +203,10 @@ class _PhoneBScorerScreenState extends State<PhoneBScorerScreen>
             style: ElevatedButton.styleFrom(
               backgroundColor: AppTheme.amberAccent,
               foregroundColor: Colors.black,
-              textStyle: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12),
+              textStyle: const TextStyle(
+                fontWeight: FontWeight.bold,
+                fontSize: 12,
+              ),
             ),
           ),
         ],
@@ -220,7 +242,11 @@ class _PhoneBScorerScreenState extends State<PhoneBScorerScreen>
             Expanded(
               child: Text(
                 toSolo ? 'Przełącz na Tryb Solo' : 'Przełącz na Tryb Dual',
-                style: const TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.bold),
+                style: const TextStyle(
+                  color: Colors.white,
+                  fontSize: 16,
+                  fontWeight: FontWeight.bold,
+                ),
               ),
             ),
           ],
@@ -244,12 +270,20 @@ class _PhoneBScorerScreenState extends State<PhoneBScorerScreen>
               ),
               child: const Row(
                 children: [
-                  Icon(Icons.check_circle_outline, color: AppTheme.greenLive, size: 16),
+                  Icon(
+                    Icons.check_circle_outline,
+                    color: AppTheme.greenLive,
+                    size: 16,
+                  ),
                   SizedBox(width: 6),
                   Expanded(
                     child: Text(
                       'Wynik meczu, czas gry i sety pozostaną bez zmian.',
-                      style: TextStyle(color: Colors.white, fontSize: 11, fontWeight: FontWeight.bold),
+                      style: TextStyle(
+                        color: Colors.white,
+                        fontSize: 11,
+                        fontWeight: FontWeight.bold,
+                      ),
                     ),
                   ),
                 ],
@@ -260,14 +294,22 @@ class _PhoneBScorerScreenState extends State<PhoneBScorerScreen>
         actions: [
           TextButton(
             onPressed: () => Navigator.of(ctx).pop(false),
-            child: const Text('ANULUJ', style: TextStyle(color: Colors.white60)),
+            child: const Text(
+              'ANULUJ',
+              style: TextStyle(color: Colors.white60),
+            ),
           ),
           ElevatedButton(
             onPressed: () => Navigator.of(ctx).pop(true),
             style: ElevatedButton.styleFrom(
-              backgroundColor: toSolo ? AppTheme.cyanAccent : AppTheme.greenLive,
+              backgroundColor: toSolo
+                  ? AppTheme.cyanAccent
+                  : AppTheme.greenLive,
               foregroundColor: Colors.black,
-              textStyle: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12),
+              textStyle: const TextStyle(
+                fontWeight: FontWeight.bold,
+                fontSize: 12,
+              ),
             ),
             child: Text(toSolo ? 'WŁĄCZ TRYB SOLO' : 'WŁĄCZ TRYB DUAL'),
           ),
@@ -316,22 +358,33 @@ class _PhoneBScorerScreenState extends State<PhoneBScorerScreen>
                       decoration: BoxDecoration(
                         color: isSingleMode
                             ? AppTheme.cyanAccent
-                            : (p2p.connectionState == CameraConnectionState.connected
-                                ? AppTheme.greenLive
-                                : Colors.redAccent),
+                            : (p2p.connectionState ==
+                                      CameraConnectionState.connected
+                                  ? AppTheme.greenLive
+                                  : Colors.redAccent),
                         shape: BoxShape.circle,
                       ),
                     ),
                     const SizedBox(width: 8),
                     Text(
-                      isSingleMode ? 'TRYB SOLO (1 SMARTFON)' : 'TRYB DUAL (2 SMARTFONY)',
-                      style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w900, fontSize: 16),
+                      isSingleMode
+                          ? 'TRYB SOLO (1 SMARTFON)'
+                          : 'TRYB DUAL (2 SMARTFONY)',
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontWeight: FontWeight.w900,
+                        fontSize: 16,
+                      ),
                     ),
                   ],
                 ),
                 IconButton(
                   onPressed: () => Navigator.of(ctx).pop(),
-                  icon: const Icon(Icons.close, color: Colors.white70, size: 20),
+                  icon: const Icon(
+                    Icons.close,
+                    color: Colors.white70,
+                    size: 20,
+                  ),
                 ),
               ],
             ),
@@ -350,7 +403,11 @@ class _PhoneBScorerScreenState extends State<PhoneBScorerScreen>
                     isSingleMode
                         ? 'Wszystko w jednym: ten telefon nagrywa / transmituje przez kamerę wbudowaną oraz steruje tablicą wyników.'
                         : 'Podział ról: ten telefon to Panel Sędziego (Phone B), a obraz pobierany jest bezprzewodowo z Phone A na statywie.',
-                    style: const TextStyle(color: Colors.white70, fontSize: 12, height: 1.3),
+                    style: const TextStyle(
+                      color: Colors.white70,
+                      fontSize: 12,
+                      height: 1.3,
+                    ),
                   ),
                   const SizedBox(height: 10),
                   const Divider(color: Colors.white12, height: 1),
@@ -359,10 +416,17 @@ class _PhoneBScorerScreenState extends State<PhoneBScorerScreen>
                     Row(
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
-                        const Text('Kamera lokalna:', style: TextStyle(color: Colors.white60, fontSize: 12)),
+                        const Text(
+                          'Kamera lokalna:',
+                          style: TextStyle(color: Colors.white60, fontSize: 12),
+                        ),
                         Text(
                           '${camera.settings.resolution.label} • ${camera.settings.fps.label}',
-                          style: const TextStyle(color: AppTheme.cyanAccent, fontWeight: FontWeight.bold, fontSize: 12),
+                          style: const TextStyle(
+                            color: AppTheme.cyanAccent,
+                            fontWeight: FontWeight.bold,
+                            fontSize: 12,
+                          ),
                         ),
                       ],
                     ),
@@ -370,12 +434,20 @@ class _PhoneBScorerScreenState extends State<PhoneBScorerScreen>
                     Row(
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
-                        const Text('Enkoder sprzętowy:', style: TextStyle(color: Colors.white60, fontSize: 12)),
+                        const Text(
+                          'Enkoder sprzętowy:',
+                          style: TextStyle(color: Colors.white60, fontSize: 12),
+                        ),
                         Text(
-                          NativeStreamBurnerBridge().isStreaming || NativeStreamBurnerBridge().isRecording
+                          NativeStreamBurnerBridge().isStreaming ||
+                                  NativeStreamBurnerBridge().isRecording
                               ? 'AKTYWNY (RootEncoder)'
                               : 'GOTOWY',
-                          style: const TextStyle(color: AppTheme.greenLive, fontWeight: FontWeight.bold, fontSize: 12),
+                          style: const TextStyle(
+                            color: AppTheme.greenLive,
+                            fontWeight: FontWeight.bold,
+                            fontSize: 12,
+                          ),
                         ),
                       ],
                     ),
@@ -383,13 +455,18 @@ class _PhoneBScorerScreenState extends State<PhoneBScorerScreen>
                     Row(
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
-                        const Text('Stan połączenia z Phone A:', style: TextStyle(color: Colors.white60, fontSize: 12)),
+                        const Text(
+                          'Stan połączenia z Phone A:',
+                          style: TextStyle(color: Colors.white60, fontSize: 12),
+                        ),
                         Text(
                           p2p.connectionState == CameraConnectionState.connected
                               ? 'POŁĄCZONO (${p2p.healthMetrics.latencyMs} ms)'
                               : 'ROZŁĄCZONO',
                           style: TextStyle(
-                            color: p2p.connectionState == CameraConnectionState.connected
+                            color:
+                                p2p.connectionState ==
+                                    CameraConnectionState.connected
                                 ? AppTheme.greenLive
                                 : Colors.redAccent,
                             fontWeight: FontWeight.bold,
@@ -402,10 +479,16 @@ class _PhoneBScorerScreenState extends State<PhoneBScorerScreen>
                     Row(
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
-                        const Text('Adres nadajnika Phone A:', style: TextStyle(color: Colors.white60, fontSize: 12)),
+                        const Text(
+                          'Adres nadajnika Phone A:',
+                          style: TextStyle(color: Colors.white60, fontSize: 12),
+                        ),
                         Text(
                           p2p.hostAddress.isNotEmpty ? p2p.hostAddress : 'Brak',
-                          style: const TextStyle(color: Colors.white, fontSize: 12),
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 12,
+                          ),
                         ),
                       ],
                     ),
@@ -421,17 +504,25 @@ class _PhoneBScorerScreenState extends State<PhoneBScorerScreen>
                   Navigator.of(ctx).pop();
                   _showModeSwitchConfirmationDialog(toSolo: !isSingleMode);
                 },
-                icon: Icon(isSingleMode ? Icons.phonelink : Icons.phone_android, size: 18),
+                icon: Icon(
+                  isSingleMode ? Icons.phonelink : Icons.phone_android,
+                  size: 18,
+                ),
                 label: Text(
                   isSingleMode
                       ? 'PRZEŁĄCZ NA TRYB DWÓCH TELEFONÓW (DUAL)'
                       : 'PRZEŁĄCZ NA TRYB JEDNEGO TELEFONU (SOLO)',
                 ),
                 style: ElevatedButton.styleFrom(
-                  backgroundColor: isSingleMode ? AppTheme.greenLive : AppTheme.cyanAccent,
+                  backgroundColor: isSingleMode
+                      ? AppTheme.greenLive
+                      : AppTheme.cyanAccent,
                   foregroundColor: Colors.black,
                   padding: const EdgeInsets.symmetric(vertical: 12),
-                  textStyle: const TextStyle(fontWeight: FontWeight.w900, fontSize: 13),
+                  textStyle: const TextStyle(
+                    fontWeight: FontWeight.w900,
+                    fontSize: 13,
+                  ),
                 ),
               ),
             ),
@@ -450,7 +541,8 @@ class _PhoneBScorerScreenState extends State<PhoneBScorerScreen>
         if (_streamerRef!.programRecState != RecordingState.recording) {
           _programCapture.stop();
         }
-        final errorMsg = _streamerRef!.streamingErrorMessage ??
+        final errorMsg =
+            _streamerRef!.streamingErrorMessage ??
             'Transmisja na żywo została przerwana. Sprawdź połączenie z serwerem RTMP i sieć Wi-Fi.';
         _showRecordingErrorNotice(context, errorMsg);
       }
@@ -459,7 +551,8 @@ class _PhoneBScorerScreenState extends State<PhoneBScorerScreen>
   }
 
   void _evaluateStreamTimeout(P2PConnectionProvider p2p) {
-    final shouldMonitor = !p2p.isSinglePhoneMode &&
+    final shouldMonitor =
+        !p2p.isSinglePhoneMode &&
         p2p.connectionState == CameraConnectionState.connected &&
         p2p.currentVideoFrame == null;
 
@@ -501,21 +594,6 @@ class _PhoneBScorerScreenState extends State<PhoneBScorerScreen>
         context.read<CameraProvider>().isCameraInitialized;
   }
 
-  Future<Uint8List?> _ensureProgramCapture({
-    int framesPerSecond = 10,
-    int targetWidth = 1920,
-    int targetHeight = 1080,
-  }) async {
-    if (_programCapture.isCapturing) {
-      return _programCapture.captureFrame(reuseLastIfBusy: true);
-    }
-    return _programCapture.start(
-      framesPerSecond: framesPerSecond,
-      targetWidth: targetWidth,
-      targetHeight: targetHeight,
-    );
-  }
-
   Future<void> _onToggleLiveStream(
     BuildContext context,
     StreamerProvider streamer,
@@ -523,7 +601,72 @@ class _PhoneBScorerScreenState extends State<PhoneBScorerScreen>
   ) async {
     final p2p = context.read<P2PConnectionProvider>();
     final camera = context.read<CameraProvider>();
-    final isPortrait = MediaQuery.orientationOf(context) == Orientation.portrait;
+    final isPortrait =
+        MediaQuery.orientationOf(context) == Orientation.portrait;
+
+    // TRYB DUO (MASTER -> SLAVE): Zdalne sterowanie strumieniem RTMP na Phone A
+    if (!p2p.isSinglePhoneMode) {
+      final isRemoteLive = p2p.phoneAStatus?.isStreaming ?? false;
+      if (isRemoteLive) {
+        await p2p.sendCommandStream(action: 'stop');
+        if (context.mounted) {
+          ScaffoldMessenger.of(context).hideCurrentSnackBar();
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              content: Text('Wysłano komendę STOP LIVE do kamery Phone A.'),
+              duration: Duration(seconds: 2),
+            ),
+          );
+        }
+        return;
+      }
+
+      final config = streamer.config;
+      final streamKey = await config.resolveEffectiveStreamKey();
+      if (config.serverUrl.trim().isEmpty ||
+          (config.requiresStreamKey && streamKey.isEmpty)) {
+        if (context.mounted) {
+          _openStreamSettings(context);
+        }
+        return;
+      }
+
+      if (p2p.connectionState != CameraConnectionState.connected) {
+        if (context.mounted) {
+          _showRecordingErrorNotice(
+            context,
+            'Brak połączenia P2P z kamerą Phone A. Połącz urządzenia przed uruchomieniem transmisji Live.',
+          );
+        }
+        return;
+      }
+
+      final configWithResolvedKey = config.copyWith(streamKey: streamKey);
+      await p2p.sendUpdateOverlayConfig(
+        streamer.buildOverlayBurnInState(match.session),
+        useThreeLetterAcronyms: streamer.useThreeLetterAcronyms,
+        showServeIndicator: streamer.showServeIndicator,
+        showTimeoutCountdown: streamer.showTimeoutCountdown,
+      );
+      await p2p.sendUpdateStreamConfig(configWithResolvedKey);
+      await p2p.sendCommandStream(
+        action: 'start',
+        config: configWithResolvedKey,
+      );
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).hideCurrentSnackBar();
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            backgroundColor: Color(0xFF00B0FF),
+            content: Text(
+              'Wysłano konfigurację RTMP i komendę START LIVE do Phone A.',
+            ),
+            duration: Duration(seconds: 2),
+          ),
+        );
+      }
+      return;
+    }
 
     final isLive =
         streamer.streamingState == StreamingState.live ||
@@ -546,7 +689,8 @@ class _PhoneBScorerScreenState extends State<PhoneBScorerScreen>
     // JEŚLI TRANSMISJA NIE JEST SKONFIGUROWANA, NATYCHMIAST OTWÓRZ OKNO KONFIGURACJI RTMP
     final config = streamer.config;
     final streamKey = await config.resolveEffectiveStreamKey();
-    if (config.serverUrl.trim().isEmpty || (config.requiresStreamKey && streamKey.isEmpty)) {
+    if (config.serverUrl.trim().isEmpty ||
+        (config.requiresStreamKey && streamKey.isEmpty)) {
       if (context.mounted) {
         _openStreamSettings(context);
       }
@@ -582,12 +726,10 @@ class _PhoneBScorerScreenState extends State<PhoneBScorerScreen>
         await camera.initializeCamera();
       }
       if (!context.mounted) return;
-      final errorMsg = streamer.streamingErrorMessage ??
+      final errorMsg =
+          streamer.streamingErrorMessage ??
           'Nie udało się uruchomić sprzętowego strumieniowania RTMP (RootEncoder). Sprawdź ustawienia RTMP i klucz transmisji.';
-      _showRecordingErrorNotice(
-        context,
-        errorMsg,
-      );
+      _showRecordingErrorNotice(context, errorMsg);
       if (errorMsg.toLowerCase().contains('klucz') ||
           errorMsg.toLowerCase().contains('rtmp') ||
           errorMsg.toLowerCase().contains('ustawieniach') ||
@@ -642,7 +784,8 @@ class _PhoneBScorerScreenState extends State<PhoneBScorerScreen>
       return;
     }
 
-    final isStreamIssue = rawError.toLowerCase().contains('klucz') ||
+    final isStreamIssue =
+        rawError.toLowerCase().contains('klucz') ||
         rawError.toLowerCase().contains('rtmp') ||
         rawError.toLowerCase().contains('transmisj') ||
         rawError.toLowerCase().contains('połączeni') ||
@@ -650,7 +793,9 @@ class _PhoneBScorerScreenState extends State<PhoneBScorerScreen>
         rawError.toLowerCase().contains('serwer');
 
     // Oczyszczamy nagłówki kompilatora FFmpeg jeśli trafiły do błędu
-    final displayError = VideoOverlayBurnerService.extractCleanFfmpegError(rawError);
+    final displayError = VideoOverlayBurnerService.extractCleanFfmpegError(
+      rawError,
+    );
 
     ScaffoldMessenger.of(context).hideCurrentSnackBar();
     ScaffoldMessenger.of(context).showSnackBar(
@@ -829,85 +974,49 @@ class _PhoneBScorerScreenState extends State<PhoneBScorerScreen>
         }
       }
     } else {
-      // W trybie Phone B (sędzia / komentator z tablicą wyników)
-      final wasRecording = streamer.programRecState == RecordingState.recording;
-      if (streamer.programRecState == RecordingState.stopping) return;
-
+      // W trybie Duo (Phone B -> Phone A): zdalne sterowanie lokalnym nagrywaniem MP4 na kamerze Phone A
       final isConnected =
           p2p.connectionState == CameraConnectionState.connected;
-      final hasFrames = p2p.hasFreshVideoFrame;
+      final isRemoteRecording =
+          p2p.phoneAStatus?.isRecording ??
+          (streamer.programRecState == RecordingState.recording);
 
-      // Blokuj start nagrywania jeśli brak obrazu z Phone A
-      if (!wasRecording && (!isConnected || !hasFrames)) {
+      if (!isRemoteRecording && !isConnected) {
         _showRecordingErrorNotice(
           context,
-          'Brak aktywnego połączenia z kamerą Phone A lub brak odebranego obrazu wideo. Połącz urządzenia przed rozpoczęciem nagrywania.',
+          'Brak aktywnego połączenia P2P z kamerą Phone A. Połącz urządzenia przed rozpoczęciem zdalnego nagrywania.',
         );
         return;
       }
 
-      final isLandscape =
-          MediaQuery.of(context).orientation == Orientation.landscape;
-      final targetWidth = isLandscape
-          ? camera.settings.resolution.width
-          : camera.settings.resolution.height;
-      final targetHeight = isLandscape
-          ? camera.settings.resolution.height
-          : camera.settings.resolution.width;
-
-      Uint8List? initialProgramFrame;
-      if (!wasRecording) {
-        initialProgramFrame = await _ensureProgramCapture(
-          framesPerSecond: camera.settings.fps.fps,
-          targetWidth: targetWidth,
-          targetHeight: targetHeight,
-        );
-      }
-      await streamer.toggleProgramRecording(
-        matchSession: match.session,
-        frameStream: _programCapture.frameStream,
-        initialFrame: initialProgramFrame,
-        isConnected: isConnected,
-        framesContainProgramComposition: true,
-        encodingBitrateMbps: camera.settings.bitrateMbps,
-        encodingFps: camera.settings.fps.fps,
-        encodingWidth: targetWidth,
-        encodingHeight: targetHeight,
+      final nextAction = isRemoteRecording ? 'stop' : 'start';
+      await p2p.sendCommandRecording(
+        action: nextAction,
+        recordingType: camera.recordingType.name,
+        storageFolder: camera.settings.storageFolder,
+        cameraConfig: camera.settings,
       );
-      if (wasRecording && streamer.streamingState != StreamingState.live) {
-        _programCapture.stop();
-      }
-      if (!wasRecording &&
-          streamer.programRecState == RecordingState.failed &&
-          streamer.streamingState != StreamingState.live) {
-        _programCapture.stop();
-      }
 
       if (!context.mounted) return;
-
-      if (wasRecording) {
-        if (streamer.programRecState == RecordingState.saved &&
-            streamer.lastProgramRecordingResult != null) {
-          _showRecordingSummaryDialog(
-            context,
-            streamer.lastProgramRecordingResult!,
-          );
-        } else if (streamer.programRecState == RecordingState.failed) {
-          _showRecordingErrorNotice(
-            context,
-            streamer.programRecordingErrorMessage ??
-                'Nie udało się zapisać wideo z tablicą.',
-          );
-        }
-      } else {
-        if (streamer.programRecState == RecordingState.failed) {
-          _showRecordingErrorNotice(
-            context,
-            streamer.programRecordingErrorMessage ??
-                'Nie udało się rozpocząć nagrywania z tablicą.',
-          );
-        }
-      }
+      ScaffoldMessenger.of(context).hideCurrentSnackBar();
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          backgroundColor: isRemoteRecording
+              ? Colors.black87
+              : const Color(0xFFDC2626),
+          duration: const Duration(seconds: 2),
+          content: Text(
+            isRemoteRecording
+                ? 'Wysłano komendę STOP REC do kamery Phone A.'
+                : 'Wysłano komendę START REC (${camera.recordingType.shortLabel}) do kamery Phone A.',
+            style: const TextStyle(
+              color: Colors.white,
+              fontSize: 12,
+              fontWeight: FontWeight.bold,
+            ),
+          ),
+        ),
+      );
     }
   }
 
@@ -982,11 +1091,13 @@ class _PhoneBScorerScreenState extends State<PhoneBScorerScreen>
         MediaQuery.of(context).orientation == Orientation.portrait;
     if (_lastOrientationIsPortrait != isPortrait) {
       _lastOrientationIsPortrait = isPortrait;
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) {
-          unawaited(streamer.updateStreamOrientation(isPortrait: isPortrait));
-        }
-      });
+      if (p2p.isSinglePhoneMode) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) {
+            unawaited(streamer.updateStreamOrientation(isPortrait: isPortrait));
+          }
+        });
+      }
     }
 
     // Phone B: blokada wygaszania ekranu podczas trwania meczu i nagrywania/streamingu
@@ -1047,7 +1158,8 @@ class _PhoneBScorerScreenState extends State<PhoneBScorerScreen>
 
                     // 2. AWARYJNY BANER PRZYWRACANIA POŁĄCZENIA I SZYBKIE PRZEŁĄCZENIE NA TRYB SOLO
                     if (p2p.currentRole != DeviceRole.singlePhoneAllInOne &&
-                        p2p.connectionState != CameraConnectionState.connected) ...[
+                        p2p.connectionState !=
+                            CameraConnectionState.connected) ...[
                       RecoveryBanner(
                         connectionState: p2p.connectionState,
                         onManualReconnect: () async {
@@ -1061,12 +1173,21 @@ class _PhoneBScorerScreenState extends State<PhoneBScorerScreen>
                         },
                       ),
                       Container(
-                        margin: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
-                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                        margin: const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 3,
+                        ),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 12,
+                          vertical: 6,
+                        ),
                         decoration: BoxDecoration(
                           color: const Color(0xFF161F2E),
                           borderRadius: BorderRadius.circular(10),
-                          border: Border.all(color: AppTheme.amberAccent.withValues(alpha: 0.8), width: 1.2),
+                          border: Border.all(
+                            color: AppTheme.amberAccent.withValues(alpha: 0.8),
+                            width: 1.2,
+                          ),
                         ),
                         child: Wrap(
                           alignment: WrapAlignment.spaceBetween,
@@ -1077,12 +1198,20 @@ class _PhoneBScorerScreenState extends State<PhoneBScorerScreen>
                             const Row(
                               mainAxisSize: MainAxisSize.min,
                               children: [
-                                Icon(Icons.phone_android, size: 16, color: AppTheme.amberAccent),
+                                Icon(
+                                  Icons.phone_android,
+                                  size: 16,
+                                  color: AppTheme.amberAccent,
+                                ),
                                 SizedBox(width: 8),
                                 Flexible(
                                   child: Text(
                                     'Brak sygnału z Phone A (rozładowany / rozłączony)?',
-                                    style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Colors.white),
+                                    style: TextStyle(
+                                      fontSize: 11,
+                                      fontWeight: FontWeight.bold,
+                                      color: Colors.white,
+                                    ),
                                     maxLines: 2,
                                     overflow: TextOverflow.ellipsis,
                                   ),
@@ -1099,8 +1228,14 @@ class _PhoneBScorerScreenState extends State<PhoneBScorerScreen>
                               style: ElevatedButton.styleFrom(
                                 backgroundColor: AppTheme.cyanAccent,
                                 foregroundColor: Colors.black,
-                                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                                textStyle: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold),
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 10,
+                                  vertical: 4,
+                                ),
+                                textStyle: const TextStyle(
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.bold,
+                                ),
                               ),
                             ),
                           ],
@@ -1165,84 +1300,180 @@ class _PhoneBScorerScreenState extends State<PhoneBScorerScreen>
                   ],
                 )
               else
-                // =============================================================
-                // UKŁAD POZIOMY (LANDSCAPE)
-                // =============================================================
-                if (_isLandscapeFullScreenPreview)
-                  Stack(
-                    fit: StackFit.expand,
-                    children: [
-                      Center(
-                        child: _buildBroadcastStreamView(
-                          context: context,
-                          match: match,
-                          camera: camera,
-                          streamer: streamer,
-                          p2p: p2p,
-                          isOutdoor: isOutdoor,
-                          isPortrait: false,
-                        ),
+              // =============================================================
+              // UKŁAD POZIOMY (LANDSCAPE)
+              // =============================================================
+              if (_isLandscapeFullScreenPreview)
+                Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    // WARSTWA 0: Strumień wideo z dynamicznym marginesem tablicy (topOffset: 52.0)
+                    Center(
+                      child: _buildBroadcastStreamView(
+                        context: context,
+                        match: match,
+                        camera: camera,
+                        streamer: streamer,
+                        p2p: p2p,
+                        isOutdoor: isOutdoor,
+                        isPortrait: false,
+                        topOffset: 52.0,
                       ),
-                      Positioned(
-                        top: 12,
-                        right: 12,
-                        child: InkWell(
-                          onTap: () {
-                            HapticFeedback.selectionClick();
-                            setState(() {
-                              _isLandscapeFullScreenPreview = false;
-                            });
-                          },
-                          borderRadius: BorderRadius.circular(20),
-                          child: Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-                            decoration: BoxDecoration(
-                              color: Colors.black.withValues(alpha: 0.75),
-                              borderRadius: BorderRadius.circular(20),
-                              border: Border.all(color: Colors.white30, width: 1),
+                    ),
+
+                    // WARSTWA 3: GÓRNY PASEK KONTROLNY PEŁNEGO EKRANU (ZAMKNIJ + TELEMETRIA + OVERLAY)
+                    Positioned(
+                      top: 0,
+                      left: 0,
+                      right: 0,
+                      child: SafeArea(
+                        bottom: false,
+                        left: true,
+                        right: true,
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                          decoration: const BoxDecoration(
+                            gradient: LinearGradient(
+                              begin: Alignment.topCenter,
+                              end: Alignment.bottomCenter,
+                              colors: [Colors.black87, Colors.transparent],
                             ),
-                            child: const Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                Icon(Icons.fullscreen_exit, size: 16, color: Colors.white),
-                                SizedBox(width: 6),
-                                Text(
-                                  'ZAMKNIJ PEŁNY EKRAN',
-                                  style: TextStyle(
-                                    color: Colors.white,
-                                    fontSize: 11,
-                                    fontWeight: FontWeight.bold,
+                          ),
+                          child: Row(
+                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                            children: [
+                              InkWell(
+                                onTap: () {
+                                  HapticFeedback.selectionClick();
+                                  setState(() {
+                                    _isLandscapeFullScreenPreview = false;
+                                  });
+                                },
+                                borderRadius: BorderRadius.circular(20),
+                                child: Container(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 12,
+                                    vertical: 6,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: Colors.black.withValues(alpha: 0.75),
+                                    borderRadius: BorderRadius.circular(20),
+                                    border: Border.all(color: Colors.white30, width: 1),
+                                  ),
+                                  child: const Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      Icon(
+                                        Icons.fullscreen_exit,
+                                        size: 16,
+                                        color: Colors.white,
+                                      ),
+                                      SizedBox(width: 6),
+                                      Text(
+                                        'ZAMKNIJ PEŁNY EKRAN',
+                                        style: TextStyle(
+                                          color: Colors.white,
+                                          fontSize: 11,
+                                          fontWeight: FontWeight.bold,
+                                        ),
+                                      ),
+                                    ],
                                   ),
                                 ),
-                              ],
-                            ),
+                              ),
+
+                              // PRAWA STRONA TOP BARA: Pigułka Overlay ON/OFF
+                              InkWell(
+                                onTap: () {
+                                  HapticFeedback.selectionClick();
+                                  final nextVis = !streamer.isOverlayVisible;
+                                  streamer.toggleOverlayVisibility(nextVis);
+                                  if (!p2p.isSinglePhoneMode) {
+                                    unawaited(
+                                      p2p.sendUpdateOverlayConfig(
+                                        streamer.buildOverlayBurnInState(match.session),
+                                        useThreeLetterAcronyms: streamer.useThreeLetterAcronyms,
+                                        showServeIndicator: streamer.showServeIndicator,
+                                        showTimeoutCountdown: streamer.showTimeoutCountdown,
+                                      ),
+                                    );
+                                  }
+                                },
+                                borderRadius: BorderRadius.circular(16),
+                                child: Container(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 10,
+                                    vertical: 5,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: streamer.isOverlayVisible
+                                        ? AppTheme.cyanAccent.withValues(alpha: 0.25)
+                                        : Colors.black.withValues(alpha: 0.65),
+                                    borderRadius: BorderRadius.circular(16),
+                                    border: Border.all(
+                                      color: streamer.isOverlayVisible
+                                          ? AppTheme.cyanAccent
+                                          : Colors.white30,
+                                    ),
+                                  ),
+                                  child: Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      Icon(
+                                        streamer.isOverlayVisible
+                                            ? Icons.layers
+                                            : Icons.layers_clear,
+                                        size: 14,
+                                        color: streamer.isOverlayVisible
+                                            ? AppTheme.cyanAccent
+                                            : Colors.white70,
+                                      ),
+                                      const SizedBox(width: 5),
+                                      Text(
+                                        streamer.isOverlayVisible
+                                            ? 'TABLICA ON'
+                                            : 'TABLICA OFF',
+                                        style: TextStyle(
+                                          fontSize: 10.5,
+                                          fontWeight: FontWeight.bold,
+                                          color: streamer.isOverlayVisible
+                                              ? AppTheme.cyanAccent
+                                              : Colors.white70,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                            ],
                           ),
                         ),
                       ),
-                    ],
-                  )
-                else
-                  Column(
-                    children: [
-                      _buildPermanentModeIndicatorBanner(
+                    ),
+                  ],
+                )
+              else
+                Column(
+                  children: [
+                    _buildPermanentModeIndicatorBanner(
+                      context,
+                      p2p,
+                      streamer,
+                      camera,
+                      isOutdoor,
+                    ),
+                    Expanded(
+                      child: _buildLandscapeSplitView(
                         context,
-                        p2p,
+                        match,
                         streamer,
                         camera,
+                        p2p,
                         isOutdoor,
                       ),
-                      Expanded(
-                        child: _buildLandscapeSplitView(
-                          context,
-                          match,
-                          streamer,
-                          camera,
-                          p2p,
-                          isOutdoor,
-                        ),
-                      ),
-                    ],
-                  ),
+                    ),
+                  ],
+                ),
 
               // =============================================================
               // EKRAN ZWYCIĘSTWA W MECZU
@@ -1295,45 +1526,52 @@ class _PhoneBScorerScreenState extends State<PhoneBScorerScreen>
         mainAxisAlignment: MainAxisAlignment.spaceBetween,
         children: [
           // Lewa strona: pulsująca kropka + ikona + nazwa trybu
-          InkWell(
-            onTap: () {
-              HapticFeedback.selectionClick();
-              _showModeDetailsModal(
-                context,
-                isSingleMode,
-                p2p,
-                streamer,
-                camera,
-              );
-            },
-            borderRadius: BorderRadius.circular(6),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                PulseDot(color: primaryColor, size: 8),
-                const SizedBox(width: 7),
-                Icon(
-                  isSingleMode ? Icons.phone_android : Icons.phonelink,
-                  color: primaryColor,
-                  size: 15,
-                ),
-                const SizedBox(width: 6),
-                Text(
-                  isSingleMode
-                      ? 'TRYB SOLO (1 SMARTFON - LOKALNA KAMERA)'
-                      : (isConnected
-                            ? 'TRYB DUAL (ODBIÓR Z PHONE A • ${p2p.healthMetrics.latencyMs}ms)'
-                            : 'TRYB DUAL (BRAK SYGNAŁU Z PHONE A)'),
-                  style: TextStyle(
-                    fontSize: 10.5,
-                    fontWeight: FontWeight.w900,
+          Expanded(
+            child: InkWell(
+              onTap: () {
+                HapticFeedback.selectionClick();
+                _showModeDetailsModal(
+                  context,
+                  isSingleMode,
+                  p2p,
+                  streamer,
+                  camera,
+                );
+              },
+              borderRadius: BorderRadius.circular(6),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  PulseDot(color: primaryColor, size: 8),
+                  const SizedBox(width: 7),
+                  Icon(
+                    isSingleMode ? Icons.phone_android : Icons.phonelink,
                     color: primaryColor,
-                    letterSpacing: 0.5,
+                    size: 15,
                   ),
-                ),
-              ],
+                  const SizedBox(width: 6),
+                  Flexible(
+                    child: Text(
+                      isSingleMode
+                          ? 'TRYB SOLO (1 SMARTFON - LOKALNA KAMERA)'
+                          : (isConnected
+                                ? 'TRYB DUAL (ODBIÓR Z PHONE A • ${p2p.healthMetrics.latencyMs}ms)'
+                                : 'TRYB DUAL (BRAK SYGNAŁU Z PHONE A)'),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 10.5,
+                        fontWeight: FontWeight.w900,
+                        color: primaryColor,
+                        letterSpacing: 0.5,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
             ),
           ),
+          const SizedBox(width: 8),
 
           // Prawa strona: przyciski akcji trybu
           Row(
@@ -1423,19 +1661,26 @@ class _PhoneBScorerScreenState extends State<PhoneBScorerScreen>
     P2PConnectionProvider p2p,
     bool isPortrait,
   ) {
-    final isLive = streamer.streamingState == StreamingState.live;
-    final isOutdoor = match.isOutdoorModeEnabled;
     final isSingleMode = p2p.currentRole == DeviceRole.singlePhoneAllInOne;
+    final phoneAStatus = p2p.phoneAStatus;
+    final isLive = isSingleMode
+        ? streamer.streamingState == StreamingState.live
+        : (phoneAStatus?.isStreaming ??
+              (streamer.streamingState == StreamingState.live));
+    final isOutdoor = match.isOutdoorModeEnabled;
 
     final isRecActive = isSingleMode
         ? camera.isRecording
-        : streamer.programRecState == RecordingState.recording;
+        : (phoneAStatus?.isRecording ??
+              (streamer.programRecState == RecordingState.recording));
     final isRecStopping = isSingleMode
         ? camera.recordingState == RecordingState.stopping
         : streamer.programRecState == RecordingState.stopping;
     final recDuration = isSingleMode
         ? camera.masterRecDuration
-        : streamer.programRecDuration;
+        : (phoneAStatus != null
+              ? Duration(seconds: phoneAStatus.recordingDurationSeconds)
+              : streamer.programRecDuration);
 
     String recLabel;
     if (isRecStopping) {
@@ -1443,9 +1688,7 @@ class _PhoneBScorerScreenState extends State<PhoneBScorerScreen>
     } else if (isRecActive) {
       recLabel = 'REC ${_formatDuration(recDuration)}';
     } else {
-      recLabel = isSingleMode
-          ? 'START REC (${camera.recordingType.shortLabel})'
-          : 'START REC';
+      recLabel = 'START REC (${camera.recordingType.shortLabel})';
     }
 
     if (isPortrait) {
@@ -1599,7 +1842,8 @@ class _PhoneBScorerScreenState extends State<PhoneBScorerScreen>
                               size: 16,
                               color: AppTheme.amberAccent,
                             ),
-                            tooltip: 'Ustawienia Transmisji RTMP / YouTube Live',
+                            tooltip:
+                                'Ustawienia Transmisji RTMP / YouTube Live',
                             onPressed: () => _openStreamSettings(context),
                           ),
 
@@ -1633,9 +1877,13 @@ class _PhoneBScorerScreenState extends State<PhoneBScorerScreen>
                               minHeight: 28,
                             ),
                             icon: Icon(
-                              isOutdoor ? Icons.wb_sunny : Icons.wb_sunny_outlined,
+                              isOutdoor
+                                  ? Icons.wb_sunny
+                                  : Icons.wb_sunny_outlined,
                               size: 16,
-                              color: isOutdoor ? AppTheme.amberAccent : Colors.white54,
+                              color: isOutdoor
+                                  ? AppTheme.amberAccent
+                                  : Colors.white54,
                             ),
                             tooltip: 'Tryb Pełne Słońce (High Contrast)',
                             onPressed: () {
@@ -1849,19 +2097,29 @@ class _PhoneBScorerScreenState extends State<PhoneBScorerScreen>
                         InkWell(
                           onTap: () {
                             HapticFeedback.selectionClick();
-                            _showModeDetailsModal(context, isSingleMode, p2p, streamer, camera);
+                            _showModeDetailsModal(
+                              context,
+                              isSingleMode,
+                              p2p,
+                              streamer,
+                              camera,
+                            );
                           },
                           borderRadius: BorderRadius.circular(8),
                           child: Container(
                             height: 38,
                             padding: const EdgeInsets.symmetric(horizontal: 10),
                             decoration: BoxDecoration(
-                              color: p2p.connectionState == CameraConnectionState.connected
+                              color:
+                                  p2p.connectionState ==
+                                      CameraConnectionState.connected
                                   ? const Color(0xFF0A2219)
                                   : const Color(0xFF2B1316),
                               borderRadius: BorderRadius.circular(8),
                               border: Border.all(
-                                color: p2p.connectionState == CameraConnectionState.connected
+                                color:
+                                    p2p.connectionState ==
+                                        CameraConnectionState.connected
                                     ? AppTheme.greenLive.withValues(alpha: 0.7)
                                     : Colors.redAccent.withValues(alpha: 0.8),
                                 width: 1.2,
@@ -1871,7 +2129,9 @@ class _PhoneBScorerScreenState extends State<PhoneBScorerScreen>
                               mainAxisSize: MainAxisSize.min,
                               children: [
                                 PulseDot(
-                                  color: p2p.connectionState == CameraConnectionState.connected
+                                  color:
+                                      p2p.connectionState ==
+                                          CameraConnectionState.connected
                                       ? AppTheme.greenLive
                                       : Colors.redAccent,
                                   size: 7,
@@ -1891,13 +2151,16 @@ class _PhoneBScorerScreenState extends State<PhoneBScorerScreen>
                                       ),
                                     ),
                                     Text(
-                                      p2p.connectionState == CameraConnectionState.connected
+                                      p2p.connectionState ==
+                                              CameraConnectionState.connected
                                           ? 'PHONE A (${p2p.healthMetrics.latencyMs}ms)'
                                           : 'ROZŁĄCZONO',
                                       style: TextStyle(
                                         fontSize: 8.5,
                                         fontWeight: FontWeight.bold,
-                                        color: p2p.connectionState == CameraConnectionState.connected
+                                        color:
+                                            p2p.connectionState ==
+                                                CameraConnectionState.connected
                                             ? AppTheme.greenLive
                                             : Colors.red.shade300,
                                       ),
@@ -1908,7 +2171,8 @@ class _PhoneBScorerScreenState extends State<PhoneBScorerScreen>
                             ),
                           ),
                         ),
-                        if (p2p.connectionState != CameraConnectionState.connected) ...[
+                        if (p2p.connectionState !=
+                            CameraConnectionState.connected) ...[
                           const SizedBox(width: 5),
                           ElevatedButton(
                             onPressed: () {
@@ -1918,11 +2182,22 @@ class _PhoneBScorerScreenState extends State<PhoneBScorerScreen>
                             style: ElevatedButton.styleFrom(
                               backgroundColor: AppTheme.amberAccent,
                               foregroundColor: Colors.black,
-                              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 8,
+                                vertical: 4,
+                              ),
                               minimumSize: const Size(48, 38),
-                              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(8),
+                              ),
                             ),
-                            child: const Text('SOLO', style: TextStyle(fontSize: 10, fontWeight: FontWeight.w900)),
+                            child: const Text(
+                              'SOLO',
+                              style: TextStyle(
+                                fontSize: 10,
+                                fontWeight: FontWeight.w900,
+                              ),
+                            ),
                           ),
                         ],
                       ] else
@@ -1930,7 +2205,13 @@ class _PhoneBScorerScreenState extends State<PhoneBScorerScreen>
                         InkWell(
                           onTap: () {
                             HapticFeedback.selectionClick();
-                            _showModeDetailsModal(context, isSingleMode, p2p, streamer, camera);
+                            _showModeDetailsModal(
+                              context,
+                              isSingleMode,
+                              p2p,
+                              streamer,
+                              camera,
+                            );
                           },
                           borderRadius: BorderRadius.circular(8),
                           child: Container(
@@ -1940,14 +2221,19 @@ class _PhoneBScorerScreenState extends State<PhoneBScorerScreen>
                               color: const Color(0xFF0F2332),
                               borderRadius: BorderRadius.circular(8),
                               border: Border.all(
-                                color: AppTheme.cyanAccent.withValues(alpha: 0.7),
+                                color: AppTheme.cyanAccent.withValues(
+                                  alpha: 0.7,
+                                ),
                                 width: 1.2,
                               ),
                             ),
                             child: Row(
                               mainAxisSize: MainAxisSize.min,
                               children: [
-                                const PulseDot(color: AppTheme.cyanAccent, size: 7),
+                                const PulseDot(
+                                  color: AppTheme.cyanAccent,
+                                  size: 7,
+                                ),
                                 const SizedBox(width: 6),
                                 Column(
                                   mainAxisAlignment: MainAxisAlignment.center,
@@ -2090,7 +2376,9 @@ class _PhoneBScorerScreenState extends State<PhoneBScorerScreen>
                     if (camera.isRecording) ...[
                       InkWell(
                         onTap: isSingleMode
-                            ? () => setState(() => _isControlsHidden = !_isControlsHidden)
+                            ? () => setState(
+                                () => _isControlsHidden = !_isControlsHidden,
+                              )
                             : () => context.push(AppRouter.cameraRoute),
                         borderRadius: BorderRadius.circular(6),
                         child: Container(
@@ -2277,18 +2565,31 @@ class _PhoneBScorerScreenState extends State<PhoneBScorerScreen>
                       InkWell(
                         onTap: () {
                           HapticFeedback.selectionClick();
-                          _showModeDetailsModal(context, false, p2p, streamer, camera);
+                          _showModeDetailsModal(
+                            context,
+                            false,
+                            p2p,
+                            streamer,
+                            camera,
+                          );
                         },
                         borderRadius: BorderRadius.circular(6),
                         child: Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 8,
+                            vertical: 4,
+                          ),
                           decoration: BoxDecoration(
-                            color: p2p.connectionState == CameraConnectionState.connected
+                            color:
+                                p2p.connectionState ==
+                                    CameraConnectionState.connected
                                 ? AppTheme.greenLive.withValues(alpha: 0.15)
                                 : Colors.red.withValues(alpha: 0.15),
                             borderRadius: BorderRadius.circular(6),
                             border: Border.all(
-                              color: p2p.connectionState == CameraConnectionState.connected
+                              color:
+                                  p2p.connectionState ==
+                                      CameraConnectionState.connected
                                   ? AppTheme.greenLive
                                   : Colors.redAccent,
                               width: 1,
@@ -2298,20 +2599,25 @@ class _PhoneBScorerScreenState extends State<PhoneBScorerScreen>
                             mainAxisSize: MainAxisSize.min,
                             children: [
                               PulseDot(
-                                color: p2p.connectionState == CameraConnectionState.connected
+                                color:
+                                    p2p.connectionState ==
+                                        CameraConnectionState.connected
                                     ? AppTheme.greenLive
                                     : Colors.redAccent,
                                 size: 6,
                               ),
                               const SizedBox(width: 5),
                               Text(
-                                p2p.connectionState == CameraConnectionState.connected
+                                p2p.connectionState ==
+                                        CameraConnectionState.connected
                                     ? 'TRYB DUAL • PHONE A (${p2p.healthMetrics.latencyMs}ms)'
                                     : 'TRYB DUAL • ROZŁĄCZONO',
                                 style: TextStyle(
                                   fontSize: 10,
                                   fontWeight: FontWeight.bold,
-                                  color: p2p.connectionState == CameraConnectionState.connected
+                                  color:
+                                      p2p.connectionState ==
+                                          CameraConnectionState.connected
                                       ? AppTheme.greenLive
                                       : Colors.redAccent,
                                 ),
@@ -2320,7 +2626,8 @@ class _PhoneBScorerScreenState extends State<PhoneBScorerScreen>
                           ),
                         ),
                       ),
-                      if (p2p.connectionState != CameraConnectionState.connected) ...[
+                      if (p2p.connectionState !=
+                          CameraConnectionState.connected) ...[
                         const SizedBox(width: 6),
                         ElevatedButton(
                           onPressed: () {
@@ -2330,31 +2637,57 @@ class _PhoneBScorerScreenState extends State<PhoneBScorerScreen>
                           style: ElevatedButton.styleFrom(
                             backgroundColor: AppTheme.amberAccent,
                             foregroundColor: Colors.black,
-                            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 8,
+                              vertical: 2,
+                            ),
                             minimumSize: const Size(48, 26),
-                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(6)),
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(6),
+                            ),
                           ),
-                          child: const Text('SOLO', style: TextStyle(fontSize: 10, fontWeight: FontWeight.w900)),
+                          child: const Text(
+                            'SOLO',
+                            style: TextStyle(
+                              fontSize: 10,
+                              fontWeight: FontWeight.w900,
+                            ),
+                          ),
                         ),
                       ],
                     ] else
                       InkWell(
                         onTap: () {
                           HapticFeedback.selectionClick();
-                          _showModeDetailsModal(context, true, p2p, streamer, camera);
+                          _showModeDetailsModal(
+                            context,
+                            true,
+                            p2p,
+                            streamer,
+                            camera,
+                          );
                         },
                         borderRadius: BorderRadius.circular(6),
                         child: Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 8,
+                            vertical: 4,
+                          ),
                           decoration: BoxDecoration(
                             color: AppTheme.cyanAccent.withValues(alpha: 0.15),
                             borderRadius: BorderRadius.circular(6),
-                            border: Border.all(color: AppTheme.cyanAccent.withValues(alpha: 0.6), width: 1),
+                            border: Border.all(
+                              color: AppTheme.cyanAccent.withValues(alpha: 0.6),
+                              width: 1,
+                            ),
                           ),
                           child: Row(
                             mainAxisSize: MainAxisSize.min,
                             children: [
-                              const PulseDot(color: AppTheme.cyanAccent, size: 6),
+                              const PulseDot(
+                                color: AppTheme.cyanAccent,
+                                size: 6,
+                              ),
                               const SizedBox(width: 5),
                               Text(
                                 'TRYB SOLO • LOKALNA (${camera.settings.resolution.label})',
@@ -2558,19 +2891,24 @@ class _PhoneBScorerScreenState extends State<PhoneBScorerScreen>
     required P2PConnectionProvider p2p,
     required bool isOutdoor,
     required bool isPortrait,
+    bool isMiniPreview = false,
+    double topOffset = 0.0,
   }) {
     final activeStreamAspectRatio = _resolveActiveStreamAspectRatio(
       camera,
       p2p,
       isPortrait,
     );
-    final isStreamingLive =
-        streamer.streamingState == StreamingState.live ||
-        streamer.streamingState == StreamingState.connecting ||
-        streamer.streamingState == StreamingState.reconnecting;
-    final hasActiveSinglePhoneCameraOrStream =
-        p2p.currentRole == DeviceRole.singlePhoneAllInOne &&
-        (camera.isCameraInitialized || isStreamingLive);
+    final isStreamingLive = p2p.isSinglePhoneMode
+        ? (streamer.streamingState == StreamingState.live ||
+              streamer.streamingState == StreamingState.connecting ||
+              streamer.streamingState == StreamingState.reconnecting)
+        : (p2p.phoneAStatus?.isStreaming ?? false);
+    final hasActiveCameraOrRemoteLink =
+        (p2p.currentRole == DeviceRole.singlePhoneAllInOne &&
+            (camera.isCameraInitialized || isStreamingLive)) ||
+        (!p2p.isSinglePhoneMode &&
+            p2p.connectionState == CameraConnectionState.connected);
 
     return GestureDetector(
       onTap: () {
@@ -2610,15 +2948,18 @@ class _PhoneBScorerScreenState extends State<PhoneBScorerScreen>
                     // więc unikamy podwójnego nakładania w tym samym kadrze.
                     Positioned.fill(
                       child: Visibility(
-                        visible: !(isStreamingLive &&
-                            p2p.isSinglePhoneMode &&
-                            streamer.previewTextureId != null &&
-                            _showLocalCameraPreview),
+                        visible:
+                            streamer.isOverlayVisible &&
+                            !(isStreamingLive &&
+                                p2p.isSinglePhoneMode &&
+                                streamer.previewTextureId != null &&
+                                _showLocalCameraPreview),
                         maintainState: true,
                         maintainAnimation: true,
                         maintainSize: false,
-                        child: ScoreboardOverlay(
-                          session: match.session,
+                        child: IgnorePointer(
+                          child: ScoreboardOverlay(
+                            session: match.session,
                           style: streamer.scoreboardStyle,
                           anchorPosition: streamer.scoreboardAnchorPosition,
                           targetAspectRatio: activeStreamAspectRatio,
@@ -2628,8 +2969,11 @@ class _PhoneBScorerScreenState extends State<PhoneBScorerScreen>
                           showServeIndicator: streamer.showServeIndicator,
                           activeSpecialEvent: match.activeSpecialEvent,
                           matchDuration: match.matchDuration,
-                          useThreeLetterAcronyms: streamer.useThreeLetterAcronyms,
+                          useThreeLetterAcronyms:
+                              streamer.useThreeLetterAcronyms,
+                          topOffset: topOffset,
                         ),
+                      ),
                       ),
                     ),
                   ],
@@ -2637,7 +2981,7 @@ class _PhoneBScorerScreenState extends State<PhoneBScorerScreen>
               ),
 
               // Telemetry is intentionally outside the encoded program frame.
-              if (isPortrait || _isControlsHidden)
+              if (!isMiniPreview && (isPortrait || _isControlsHidden))
                 Positioned(
                   bottom: 6,
                   left: isPortrait ? 10 : 16,
@@ -2651,20 +2995,73 @@ class _PhoneBScorerScreenState extends State<PhoneBScorerScreen>
                   ),
                 ),
 
-              // Pływający pasek sterowania kamerą w trybie Single Mode (Obiektyw, Latarka, Tryb REC)
-              if (hasActiveSinglePhoneCameraOrStream)
+              // Pływający pasek sterowania kamerą i nakładką (Tryb Solo oraz Zdalny Tryb Duo)
+              if (!isMiniPreview && isPortrait && hasActiveCameraOrRemoteLink)
                 Positioned(
                   top: isPortrait ? 8 : 12,
                   right: 10,
                   child: Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      // Przełącznik kamery Tył / Przód (obsługuje zarówno lokalny CameraX, jak i natywny RootEncoder)
-                      if (camera.availableCamerasList.length > 1 || isStreamingLive)
+                      // Szybki przełącznik widoczności nakładki (Overlay ON/OFF)
+                      InkWell(
+                        onTap: () {
+                          HapticFeedback.selectionClick();
+                          final nextVis = !streamer.isOverlayVisible;
+                          streamer.toggleOverlayVisibility(nextVis);
+                          if (!p2p.isSinglePhoneMode) {
+                            unawaited(
+                              p2p.sendUpdateOverlayConfig(
+                                streamer.buildOverlayBurnInState(match.session),
+                                useThreeLetterAcronyms:
+                                    streamer.useThreeLetterAcronyms,
+                                showServeIndicator: streamer.showServeIndicator,
+                                showTimeoutCountdown:
+                                    streamer.showTimeoutCountdown,
+                              ),
+                            );
+                          }
+                        },
+                        borderRadius: BorderRadius.circular(16),
+                        child: Container(
+                          padding: const EdgeInsets.all(5),
+                          decoration: BoxDecoration(
+                            color: streamer.isOverlayVisible
+                                ? AppTheme.cyanAccent.withValues(alpha: 0.25)
+                                : Colors.black.withValues(alpha: 0.65),
+                            borderRadius: BorderRadius.circular(16),
+                            border: Border.all(
+                              color: streamer.isOverlayVisible
+                                  ? AppTheme.cyanAccent
+                                  : Colors.white24,
+                            ),
+                          ),
+                          child: Icon(
+                            streamer.isOverlayVisible
+                                ? Icons.layers
+                                : Icons.layers_clear,
+                            color: streamer.isOverlayVisible
+                                ? AppTheme.cyanAccent
+                                : Colors.white54,
+                            size: 15,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 5),
+
+                      // Przełącznik kamery Tył / Przód (obsługuje lokalny CameraX, natywny RootEncoder i zdalny Phone A)
+                      if (!p2p.isSinglePhoneMode ||
+                          camera.availableCamerasList.length > 1 ||
+                          isStreamingLive)
                         InkWell(
                           onTap: () async {
                             HapticFeedback.selectionClick();
-                            if (isStreamingLive) {
+                            if (!p2p.isSinglePhoneMode) {
+                              await p2p.sendUpdateCameraConfig(
+                                camera.settings,
+                                switchLensDirection: true,
+                              );
+                            } else if (isStreamingLive) {
                               await NativeStreamBurnerBridge().switchCamera();
                             } else {
                               await camera.switchCamera();
@@ -2688,11 +3085,18 @@ class _PhoneBScorerScreenState extends State<PhoneBScorerScreen>
                       const SizedBox(width: 5),
 
                       // Włącznik latarki / doświetlenia
-                      if (camera.isCameraInitialized) ...[
+                      if (!p2p.isSinglePhoneMode ||
+                          camera.isCameraInitialized) ...[
                         InkWell(
                           onTap: () async {
                             HapticFeedback.selectionClick();
                             await camera.toggleTorch();
+                            if (!p2p.isSinglePhoneMode) {
+                              await p2p.sendUpdateCameraConfig(
+                                camera.settings,
+                                torchOn: camera.isTorchOn,
+                              );
+                            }
                           },
                           borderRadius: BorderRadius.circular(16),
                           child: Container(
@@ -2709,7 +3113,9 @@ class _PhoneBScorerScreenState extends State<PhoneBScorerScreen>
                               ),
                             ),
                             child: Icon(
-                              camera.isTorchOn ? Icons.flash_on : Icons.flash_off,
+                              camera.isTorchOn
+                                  ? Icons.flash_on
+                                  : Icons.flash_off,
                               color: camera.isTorchOn
                                   ? Colors.black
                                   : Colors.white70,
@@ -2762,20 +3168,21 @@ class _PhoneBScorerScreenState extends State<PhoneBScorerScreen>
                   ),
                 ),
 
-              // Paski szybkiego zoomu w trybie Single Mode
-              if (p2p.currentRole == DeviceRole.singlePhoneAllInOne &&
-                  camera.isCameraInitialized)
+              // Paski szybkiego zoomu (Tryb Solo oraz Zdalny Tryb Duo)
+              if (hasActiveCameraOrRemoteLink)
                 Positioned(
                   top: isPortrait ? 40 : 48,
                   right: 10,
                   child: Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      if (camera.settings.minZoomLevel < 1.0)
-                        _buildQuickZoomPill(camera, 0.6, '0.6x'),
-                      _buildQuickZoomPill(camera, 1.0, '1x'),
-                      if (camera.settings.maxZoomLevel >= 2.0)
-                        _buildQuickZoomPill(camera, 2.0, '2x'),
+                      if (!p2p.isSinglePhoneMode ||
+                          camera.settings.minZoomLevel < 1.0)
+                        _buildQuickZoomPill(camera, 0.6, '0.6x', p2p: p2p),
+                      _buildQuickZoomPill(camera, 1.0, '1x', p2p: p2p),
+                      if (!p2p.isSinglePhoneMode ||
+                          camera.settings.maxZoomLevel >= 2.0)
+                        _buildQuickZoomPill(camera, 2.0, '2x', p2p: p2p),
                     ],
                   ),
                 ),
@@ -2812,56 +3219,45 @@ class _PhoneBScorerScreenState extends State<PhoneBScorerScreen>
         // 0. TŁO MAKIETY BOISKA (ZAWSZE ZAMONTOWANE POD SPODEM)
         _buildCourtFallbackStack(match, p2p, isOutdoor),
 
-        // 1. WSPÓŁDZIELONA TEKSTURA OPENGL PODCZAS NADAWANIA RTMP LUB NAGRYWANIA MP4 W TRYBIE SOLO (ZACHOWUJE PODGLĄD LIVE)
-        Visibility(
-          key: const ValueKey('solo_hardware_stream_preview_visibility'),
-          visible: _showLocalCameraPreview &&
-              p2p.isSinglePhoneMode &&
-              isNativeActive &&
-              nativePreviewTexId != null,
-          maintainState: true,
-          maintainAnimation: true,
-          maintainSize: false,
-          child: nativePreviewTexId != null
-              ? Container(
-                  color: Colors.black,
-                  alignment: Alignment.center,
-                  child: FittedBox(
-                    fit: BoxFit.contain,
-                    child: SizedBox(
-                      width: isPortrait ? 1080.0 : 1920.0,
-                      height: isPortrait ? 1920.0 : 1080.0,
-                      child: Texture(
-                        key: ValueKey('solo_native_tex_$nativePreviewTexId'),
-                        textureId: nativePreviewTexId,
-                      ),
-                    ),
-                  ),
-                )
-              : const SizedBox.expand(),
-        ),
+        // 1. WSPÓŁDZIELONA TEKSTURA OPENGL PODCZAS NADAWANIA RTMP LUB NAGRYWANIA MP4 W TRYBIE SOLO
+        if (_showLocalCameraPreview &&
+            p2p.isSinglePhoneMode &&
+            isNativeActive &&
+            nativePreviewTexId != null)
+          Container(
+            key: const ValueKey('solo_hardware_stream_preview_visibility'),
+            color: Colors.black,
+            alignment: Alignment.center,
+            child: FittedBox(
+              fit: BoxFit.contain,
+              child: SizedBox(
+                width: isPortrait ? 1080.0 : 1920.0,
+                height: isPortrait ? 1920.0 : 1080.0,
+                child: Texture(
+                  key: ValueKey('solo_native_tex_$nativePreviewTexId'),
+                  textureId: nativePreviewTexId,
+                ),
+              ),
+            ),
+          ),
 
-        // 2. LOKALNA KAMERA W TRYBIE POJEDYNCZEGO TELEFONU PRZED STARTEM RTMP / REC (ZACHOWUJE STAN PRZEZ VISIBILITY)
-        Visibility(
-          key: const ValueKey('solo_local_camera_preview_visibility'),
-          visible: _showLocalCameraPreview && hasLocalCamera && !isNativeActive,
-          maintainState: true,
-          maintainAnimation: true,
-          maintainSize: false,
-          child: hasLocalCamera
-              ? Container(
-                  color: Colors.black,
-                  alignment: Alignment.center,
-                  child: SizedBox.expand(
-                    child: AdaptiveCameraPreview(
-                      controller: camera.cameraController!,
-                      isPortrait: isPortrait,
-                      fit: BoxFit.cover,
-                    ),
-                  ),
-                )
-              : const SizedBox.expand(),
-        ),
+        // 2. LOKALNA KAMERA W TRYBIE POJEDYNCZEGO TELEFONU PRZED STARTEM RTMP / REC
+        if (_showLocalCameraPreview &&
+            p2p.isSinglePhoneMode &&
+            hasLocalCamera &&
+            !isNativeActive)
+          Container(
+            key: const ValueKey('solo_local_camera_preview_visibility'),
+            color: Colors.black,
+            alignment: Alignment.center,
+            child: SizedBox.expand(
+              child: AdaptiveCameraPreview(
+                controller: camera.cameraController!,
+                isPortrait: isPortrait,
+                fit: BoxFit.cover,
+              ),
+            ),
+          ),
 
         // 3. BEZPRZEWODOWY OBRAZ Z KAMERY PHONE A (TRYB DUAL P2P)
         if (!p2p.isSinglePhoneMode)
@@ -2882,7 +3278,8 @@ class _PhoneBScorerScreenState extends State<PhoneBScorerScreen>
                   ),
                 );
               }
-              if (camera.programPreviewFrame != null && !camera.isCameraInitialized) {
+              if (camera.programPreviewFrame != null &&
+                  !camera.isCameraInitialized) {
                 return FittedBox(
                   fit: BoxFit.cover,
                   child: Image.memory(
@@ -2932,116 +3329,117 @@ class _PhoneBScorerScreenState extends State<PhoneBScorerScreen>
               fit: BoxFit.scaleDown,
               child: Container(
                 margin: const EdgeInsets.symmetric(horizontal: 12),
-              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-              decoration: BoxDecoration(
-                color: const Color(0xF0141A26),
-                borderRadius: BorderRadius.circular(12),
-                border: Border.all(
-                  color: AppTheme.amberAccent,
-                  width: 1.5,
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 16,
+                  vertical: 12,
                 ),
-                boxShadow: const [
-                  BoxShadow(
-                    color: Colors.black87,
-                    blurRadius: 16,
-                    offset: Offset(0, 4),
-                  ),
-                ],
-              ),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      const Icon(
-                        Icons.warning_amber_rounded,
-                        color: AppTheme.amberAccent,
-                        size: 20,
-                      ),
-                      const SizedBox(width: 8),
-                      Flexible(
-                        child: Text(
-                          'TIMEOUT STRUMIENIA (${p2p.remoteDeviceName.toUpperCase()})',
-                          style: const TextStyle(
-                            fontSize: 12,
-                            fontWeight: FontWeight.w900,
-                            color: AppTheme.amberAccent,
-                            letterSpacing: 0.5,
-                          ),
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 6),
-                  Text(
-                    'Kamera ${p2p.remoteDeviceName} jest połączona, lecz nie przesyła obrazu (>12s).\n'
-                    'Sprawdź, czy na telefonie kamery jest włączony podgląd meczu.',
-                    textAlign: TextAlign.center,
-                    style: const TextStyle(
-                      fontSize: 11,
-                      color: Colors.white70,
-                      height: 1.3,
+                decoration: BoxDecoration(
+                  color: const Color(0xF0141A26),
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(color: AppTheme.amberAccent, width: 1.5),
+                  boxShadow: const [
+                    BoxShadow(
+                      color: Colors.black87,
+                      blurRadius: 16,
+                      offset: Offset(0, 4),
                     ),
-                  ),
-                  const SizedBox(height: 10),
-                  Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      ElevatedButton.icon(
-                        onPressed: () {
-                          HapticFeedback.selectionClick();
-                          _streamTimeoutTimer?.cancel();
-                          _streamTimeoutTimer = null;
-                          p2p.clearStreamTimeout();
-                          p2p.sendSyncState();
-                        },
-                        icon: const Icon(Icons.refresh, size: 14),
-                        label: const Text('PONÓW'),
-                        style: ElevatedButton.styleFrom(
-                          backgroundColor: AppTheme.amberAccent,
-                          foregroundColor: Colors.black,
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 14,
-                            vertical: 6,
-                          ),
-                          textStyle: const TextStyle(
-                            fontSize: 11,
-                            fontWeight: FontWeight.bold,
+                  ],
+                ),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const Icon(
+                          Icons.warning_amber_rounded,
+                          color: AppTheme.amberAccent,
+                          size: 20,
+                        ),
+                        const SizedBox(width: 8),
+                        Flexible(
+                          child: Text(
+                            'TIMEOUT STRUMIENIA (${p2p.remoteDeviceName.toUpperCase()})',
+                            style: const TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w900,
+                              color: AppTheme.amberAccent,
+                              letterSpacing: 0.5,
+                            ),
+                            overflow: TextOverflow.ellipsis,
                           ),
                         ),
+                      ],
+                    ),
+                    const SizedBox(height: 6),
+                    Text(
+                      'Kamera ${p2p.remoteDeviceName} jest połączona, lecz nie przesyła obrazu (>12s).\n'
+                      'Sprawdź, czy na telefonie kamery jest włączony podgląd meczu.',
+                      textAlign: TextAlign.center,
+                      style: const TextStyle(
+                        fontSize: 11,
+                        color: Colors.white70,
+                        height: 1.3,
                       ),
-                      const SizedBox(width: 8),
-                      OutlinedButton.icon(
-                        onPressed: () => _openCameraConnectionModal(context),
-                        icon: const Icon(
-                          Icons.settings_remote,
-                          size: 14,
-                          color: AppTheme.cyanAccent,
+                    ),
+                    const SizedBox(height: 10),
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        ElevatedButton.icon(
+                          onPressed: () {
+                            HapticFeedback.selectionClick();
+                            _streamTimeoutTimer?.cancel();
+                            _streamTimeoutTimer = null;
+                            p2p.clearStreamTimeout();
+                            p2p.sendSyncState();
+                          },
+                          icon: const Icon(Icons.refresh, size: 14),
+                          label: const Text('PONÓW'),
+                          style: ElevatedButton.styleFrom(
+                            backgroundColor: AppTheme.amberAccent,
+                            foregroundColor: Colors.black,
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 14,
+                              vertical: 6,
+                            ),
+                            textStyle: const TextStyle(
+                              fontSize: 11,
+                              fontWeight: FontWeight.bold,
+                            ),
+                          ),
                         ),
-                        label: const Text(
-                          'PAROWANIE',
-                          style: TextStyle(
+                        const SizedBox(width: 8),
+                        OutlinedButton.icon(
+                          onPressed: () => _openCameraConnectionModal(context),
+                          icon: const Icon(
+                            Icons.settings_remote,
+                            size: 14,
                             color: AppTheme.cyanAccent,
-                            fontSize: 11,
-                            fontWeight: FontWeight.bold,
+                          ),
+                          label: const Text(
+                            'PAROWANIE',
+                            style: TextStyle(
+                              color: AppTheme.cyanAccent,
+                              fontSize: 11,
+                              fontWeight: FontWeight.bold,
+                            ),
+                          ),
+                          style: OutlinedButton.styleFrom(
+                            side: const BorderSide(color: AppTheme.cyanAccent),
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 12,
+                              vertical: 6,
+                            ),
                           ),
                         ),
-                        style: OutlinedButton.styleFrom(
-                          side: const BorderSide(color: AppTheme.cyanAccent),
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 12,
-                            vertical: 6,
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                ],
+                      ],
+                    ),
+                  ],
+                ),
               ),
             ),
-          ))
+          )
         else
           Center(
             child: Container(
@@ -3061,7 +3459,10 @@ class _PhoneBScorerScreenState extends State<PhoneBScorerScreen>
                       decoration: const BoxDecoration(
                         border: Border(
                           top: BorderSide(color: AppTheme.cyanAccent, width: 2),
-                          left: BorderSide(color: AppTheme.cyanAccent, width: 2),
+                          left: BorderSide(
+                            color: AppTheme.cyanAccent,
+                            width: 2,
+                          ),
                         ),
                       ),
                     ),
@@ -3074,7 +3475,10 @@ class _PhoneBScorerScreenState extends State<PhoneBScorerScreen>
                       decoration: const BoxDecoration(
                         border: Border(
                           top: BorderSide(color: AppTheme.cyanAccent, width: 2),
-                          right: BorderSide(color: AppTheme.cyanAccent, width: 2),
+                          right: BorderSide(
+                            color: AppTheme.cyanAccent,
+                            width: 2,
+                          ),
                         ),
                       ),
                     ),
@@ -3090,7 +3494,10 @@ class _PhoneBScorerScreenState extends State<PhoneBScorerScreen>
                             color: AppTheme.cyanAccent,
                             width: 2,
                           ),
-                          left: BorderSide(color: AppTheme.cyanAccent, width: 2),
+                          left: BorderSide(
+                            color: AppTheme.cyanAccent,
+                            width: 2,
+                          ),
                         ),
                       ),
                     ),
@@ -3106,7 +3513,10 @@ class _PhoneBScorerScreenState extends State<PhoneBScorerScreen>
                             color: AppTheme.cyanAccent,
                             width: 2,
                           ),
-                          right: BorderSide(color: AppTheme.cyanAccent, width: 2),
+                          right: BorderSide(
+                            color: AppTheme.cyanAccent,
+                            width: 2,
+                          ),
                         ),
                       ),
                     ),
@@ -3155,7 +3565,9 @@ class _PhoneBScorerScreenState extends State<PhoneBScorerScreen>
         streamer.streamingState == StreamingState.live ||
         streamer.streamingState == StreamingState.connecting ||
         streamer.streamingState == StreamingState.reconnecting;
-    final String formatBadge = isPortrait ? '9:16 (1080×1920)' : '16:9 (1920×1080)';
+    final String formatBadge = isPortrait
+        ? '9:16 (1080×1920)'
+        : '16:9 (1920×1080)';
 
     return Align(
       alignment: isPortrait ? Alignment.bottomCenter : Alignment.bottomLeft,
@@ -3473,15 +3885,19 @@ class _PhoneBScorerScreenState extends State<PhoneBScorerScreen>
   Widget _buildQuickZoomPill(
     CameraProvider camera,
     double targetZoom,
-    String label,
-  ) {
+    String label, {
+    P2PConnectionProvider? p2p,
+  }) {
     final isSelected = (camera.settings.zoom - targetZoom).abs() < 0.2;
     return Padding(
       padding: const EdgeInsets.only(left: 4),
       child: InkWell(
-        onTap: () {
+        onTap: () async {
           HapticFeedback.selectionClick();
-          camera.setZoom(targetZoom);
+          await camera.setZoom(targetZoom);
+          if (p2p != null && !p2p.isSinglePhoneMode) {
+            await p2p.sendUpdateCameraConfig(camera.settings);
+          }
         },
         borderRadius: BorderRadius.circular(12),
         child: Container(
@@ -3525,7 +3941,14 @@ class _PhoneBScorerScreenState extends State<PhoneBScorerScreen>
       child: Column(
         children: [
           // 1. GÓRNA SEKCJA: PiP 16:9 + < WRÓĆ, Status i Stoper (00:00)
-          _buildLandscapeTopSplitSection(context, match, streamer, camera, p2p, isOutdoor),
+          _buildLandscapeTopSplitSection(
+            context,
+            match,
+            streamer,
+            camera,
+            p2p,
+            isOutdoor,
+          ),
 
           const SizedBox(height: 6),
 
@@ -3537,7 +3960,14 @@ class _PhoneBScorerScreenState extends State<PhoneBScorerScreen>
           const SizedBox(height: 6),
 
           // 3. DOLNY PASEK TRANSPORTOWY: START/STOP, HIGHLIGHT, SET, BATERIA
-          _buildLandscapeBottomTransportBar(context, match, streamer, camera, p2p, isOutdoor),
+          _buildLandscapeBottomTransportBar(
+            context,
+            match,
+            streamer,
+            camera,
+            p2p,
+            isOutdoor,
+          ),
         ],
       ),
     );
@@ -3584,6 +4014,7 @@ class _PhoneBScorerScreenState extends State<PhoneBScorerScreen>
                     p2p: p2p,
                     isOutdoor: isOutdoor,
                     isPortrait: false,
+                    isMiniPreview: true,
                   ),
                   Positioned(
                     top: 4,
@@ -3646,7 +4077,10 @@ class _PhoneBScorerScreenState extends State<PhoneBScorerScreen>
                         },
                         borderRadius: BorderRadius.circular(8),
                         child: Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 10,
+                            vertical: 5,
+                          ),
                           decoration: BoxDecoration(
                             color: const Color(0xFF1E2638),
                             borderRadius: BorderRadius.circular(8),
@@ -3655,7 +4089,11 @@ class _PhoneBScorerScreenState extends State<PhoneBScorerScreen>
                           child: const Row(
                             mainAxisSize: MainAxisSize.min,
                             children: [
-                              Icon(Icons.arrow_back_ios_new, size: 12, color: Colors.white),
+                              Icon(
+                                Icons.arrow_back_ios_new,
+                                size: 12,
+                                color: Colors.white,
+                              ),
                               SizedBox(width: 5),
                               Text(
                                 'WRÓĆ',
@@ -3683,19 +4121,32 @@ class _PhoneBScorerScreenState extends State<PhoneBScorerScreen>
                         },
                         borderRadius: BorderRadius.circular(6),
                         child: Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 8,
+                            vertical: 4,
+                          ),
                           decoration: BoxDecoration(
-                            color: p2p.connectionState == CameraConnectionState.connected
-                                ? (p2p.currentRole == DeviceRole.singlePhoneAllInOne
-                                    ? AppTheme.cyanAccent.withValues(alpha: 0.15)
-                                    : AppTheme.greenLive.withValues(alpha: 0.15))
+                            color:
+                                p2p.connectionState ==
+                                    CameraConnectionState.connected
+                                ? (p2p.currentRole ==
+                                          DeviceRole.singlePhoneAllInOne
+                                      ? AppTheme.cyanAccent.withValues(
+                                          alpha: 0.15,
+                                        )
+                                      : AppTheme.greenLive.withValues(
+                                          alpha: 0.15,
+                                        ))
                                 : Colors.red.withValues(alpha: 0.15),
                             borderRadius: BorderRadius.circular(6),
                             border: Border.all(
-                              color: p2p.connectionState == CameraConnectionState.connected
-                                  ? (p2p.currentRole == DeviceRole.singlePhoneAllInOne
-                                      ? AppTheme.cyanAccent
-                                      : AppTheme.greenLive)
+                              color:
+                                  p2p.connectionState ==
+                                      CameraConnectionState.connected
+                                  ? (p2p.currentRole ==
+                                            DeviceRole.singlePhoneAllInOne
+                                        ? AppTheme.cyanAccent
+                                        : AppTheme.greenLive)
                                   : Colors.redAccent,
                               width: 1,
                             ),
@@ -3707,28 +4158,36 @@ class _PhoneBScorerScreenState extends State<PhoneBScorerScreen>
                                 width: 7,
                                 height: 7,
                                 decoration: BoxDecoration(
-                                  color: p2p.connectionState == CameraConnectionState.connected
-                                      ? (p2p.currentRole == DeviceRole.singlePhoneAllInOne
-                                          ? AppTheme.cyanAccent
-                                          : AppTheme.greenLive)
+                                  color:
+                                      p2p.connectionState ==
+                                          CameraConnectionState.connected
+                                      ? (p2p.currentRole ==
+                                                DeviceRole.singlePhoneAllInOne
+                                            ? AppTheme.cyanAccent
+                                            : AppTheme.greenLive)
                                       : Colors.redAccent,
                                   shape: BoxShape.circle,
                                 ),
                               ),
                               const SizedBox(width: 5),
                               Text(
-                                p2p.connectionState == CameraConnectionState.connected
-                                    ? (p2p.currentRole == DeviceRole.singlePhoneAllInOne
-                                        ? 'TRYB SOLO (KAMERA)'
-                                        : 'TRYB DUAL (PHONE A • ${p2p.healthMetrics.latencyMs}ms)')
+                                p2p.connectionState ==
+                                        CameraConnectionState.connected
+                                    ? (p2p.currentRole ==
+                                              DeviceRole.singlePhoneAllInOne
+                                          ? 'TRYB SOLO (KAMERA)'
+                                          : 'TRYB DUAL (PHONE A • ${p2p.healthMetrics.latencyMs}ms)')
                                     : 'TRYB DUAL (ROZŁĄCZONO)',
                                 style: TextStyle(
                                   fontSize: 10,
                                   fontWeight: FontWeight.bold,
-                                  color: p2p.connectionState == CameraConnectionState.connected
-                                      ? (p2p.currentRole == DeviceRole.singlePhoneAllInOne
-                                          ? AppTheme.cyanAccent
-                                          : AppTheme.greenLive)
+                                  color:
+                                      p2p.connectionState ==
+                                          CameraConnectionState.connected
+                                      ? (p2p.currentRole ==
+                                                DeviceRole.singlePhoneAllInOne
+                                            ? AppTheme.cyanAccent
+                                            : AppTheme.greenLive)
                                       : Colors.redAccent,
                                 ),
                               ),
@@ -3736,8 +4195,10 @@ class _PhoneBScorerScreenState extends State<PhoneBScorerScreen>
                           ),
                         ),
                       ),
-                      if (p2p.connectionState != CameraConnectionState.connected &&
-                          p2p.currentRole != DeviceRole.singlePhoneAllInOne) ...[
+                      if (p2p.connectionState !=
+                              CameraConnectionState.connected &&
+                          p2p.currentRole !=
+                              DeviceRole.singlePhoneAllInOne) ...[
                         const SizedBox(width: 6),
                         ElevatedButton(
                           onPressed: () {
@@ -3747,11 +4208,22 @@ class _PhoneBScorerScreenState extends State<PhoneBScorerScreen>
                           style: ElevatedButton.styleFrom(
                             backgroundColor: AppTheme.amberAccent,
                             foregroundColor: Colors.black,
-                            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 6,
+                              vertical: 2,
+                            ),
                             minimumSize: const Size(44, 24),
-                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(6)),
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(6),
+                            ),
                           ),
-                          child: const Text('SOLO', style: TextStyle(fontSize: 9, fontWeight: FontWeight.w900)),
+                          child: const Text(
+                            'SOLO',
+                            style: TextStyle(
+                              fontSize: 9,
+                              fontWeight: FontWeight.w900,
+                            ),
+                          ),
                         ),
                       ],
                     ],
@@ -3759,11 +4231,16 @@ class _PhoneBScorerScreenState extends State<PhoneBScorerScreen>
 
                   // Prawa część: Stoper meczowy (00:00) z okrągłym przyciskiem Play/Pause
                   Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 4,
+                    ),
                     decoration: BoxDecoration(
                       color: const Color(0xFF090D14),
                       borderRadius: BorderRadius.circular(10),
-                      border: Border.all(color: AppTheme.cyanAccent.withValues(alpha: 0.3)),
+                      border: Border.all(
+                        color: AppTheme.cyanAccent.withValues(alpha: 0.3),
+                      ),
                     ),
                     child: Row(
                       mainAxisSize: MainAxisSize.min,
@@ -3809,14 +4286,19 @@ class _PhoneBScorerScreenState extends State<PhoneBScorerScreen>
                               shape: BoxShape.circle,
                               boxShadow: [
                                 BoxShadow(
-                                  color: (match.isMatchTimerRunning ? Colors.red : Colors.green)
-                                      .withValues(alpha: 0.4),
+                                  color:
+                                      (match.isMatchTimerRunning
+                                              ? Colors.red
+                                              : Colors.green)
+                                          .withValues(alpha: 0.4),
                                   blurRadius: 8,
                                 ),
                               ],
                             ),
                             child: Icon(
-                              match.isMatchTimerRunning ? Icons.pause : Icons.play_arrow,
+                              match.isMatchTimerRunning
+                                  ? Icons.pause
+                                  : Icons.play_arrow,
                               size: 20,
                               color: Colors.white,
                             ),
@@ -3924,10 +4406,7 @@ class _PhoneBScorerScreenState extends State<PhoneBScorerScreen>
         ),
         boxShadow: [
           if (isServing)
-            BoxShadow(
-              color: teamColor.withValues(alpha: 0.2),
-              blurRadius: 10,
-            ),
+            BoxShadow(color: teamColor.withValues(alpha: 0.2), blurRadius: 10),
         ],
       ),
       child: Column(
@@ -3960,7 +4439,10 @@ class _PhoneBScorerScreenState extends State<PhoneBScorerScreen>
               ),
               if (isServing) ...[
                 Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 6,
+                    vertical: 2,
+                  ),
                   decoration: BoxDecoration(
                     color: teamColor.withValues(alpha: 0.2),
                     borderRadius: BorderRadius.circular(6),
@@ -4057,7 +4539,9 @@ class _PhoneBScorerScreenState extends State<PhoneBScorerScreen>
                       shape: BoxShape.circle,
                       boxShadow: [
                         BoxShadow(
-                          color: const Color(0xFFFACC15).withValues(alpha: 0.45),
+                          color: const Color(
+                            0xFFFACC15,
+                          ).withValues(alpha: 0.45),
                           blurRadius: 8,
                           offset: const Offset(0, 2),
                         ),
@@ -4146,13 +4630,20 @@ class _PhoneBScorerScreenState extends State<PhoneBScorerScreen>
     bool isOutdoor,
   ) {
     final isSingleMode = p2p.currentRole == DeviceRole.singlePhoneAllInOne;
+    final phoneAStatus = p2p.phoneAStatus;
     final isRecActive = isSingleMode
         ? camera.isRecording
-        : streamer.programRecState == RecordingState.recording;
+        : (phoneAStatus?.isRecording ??
+              (streamer.programRecState == RecordingState.recording));
     final recDuration = isSingleMode
         ? camera.masterRecDuration
-        : streamer.programRecDuration;
-    final isLive = streamer.streamingState == StreamingState.live;
+        : (phoneAStatus != null
+              ? Duration(seconds: phoneAStatus.recordingDurationSeconds)
+              : streamer.programRecDuration);
+    final isLive = isSingleMode
+        ? streamer.streamingState == StreamingState.live
+        : (phoneAStatus?.isStreaming ??
+              (streamer.streamingState == StreamingState.live));
 
     return Container(
       height: 44,
@@ -4165,48 +4656,108 @@ class _PhoneBScorerScreenState extends State<PhoneBScorerScreen>
       child: Row(
         mainAxisAlignment: MainAxisAlignment.spaceBetween,
         children: [
-          // 1. Przycisk Start/Stop strumienia/nagrywania z licznikiem czasu
-          InkWell(
-            onTap: () async {
-              HapticFeedback.heavyImpact();
-              await _handleToggleRecording(context);
-            },
-            borderRadius: BorderRadius.circular(20),
-            child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
-              decoration: BoxDecoration(
-                color: isRecActive ? const Color(0xFFDC2626) : const Color(0xFF1E2638),
+          // 1. Przyciski START LIVE oraz START REC
+          Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              InkWell(
+                onTap: () async {
+                  HapticFeedback.heavyImpact();
+                  await _onToggleLiveStream(context, streamer, match);
+                },
+                onLongPress: () {
+                  HapticFeedback.mediumImpact();
+                  _openStreamSettings(context);
+                },
                 borderRadius: BorderRadius.circular(20),
-                border: Border.all(
-                  color: isRecActive ? Colors.redAccent : Colors.white24,
+                child: Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 5,
+                  ),
+                  decoration: BoxDecoration(
+                    color: isLive
+                        ? AppTheme.redLive.withValues(alpha: 0.25)
+                        : const Color(0xFF1E2638),
+                    borderRadius: BorderRadius.circular(20),
+                    border: Border.all(
+                      color: isLive ? AppTheme.redLive : Colors.white24,
+                    ),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Container(
+                        width: 7,
+                        height: 7,
+                        decoration: BoxDecoration(
+                          color: isLive ? AppTheme.redLive : Colors.white54,
+                          shape: BoxShape.circle,
+                        ),
+                      ),
+                      const SizedBox(width: 5),
+                      Text(
+                        isLive ? 'LIVE' : 'START LIVE',
+                        style: TextStyle(
+                          color: isLive ? AppTheme.redLive : Colors.white,
+                          fontSize: 10.5,
+                          fontWeight: FontWeight.w900,
+                          letterSpacing: 0.4,
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
               ),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Container(
-                    width: 7,
-                    height: 7,
-                    decoration: BoxDecoration(
-                      color: isRecActive ? Colors.white : Colors.red,
-                      shape: BoxShape.circle,
+              const SizedBox(width: 6),
+              InkWell(
+                onTap: () async {
+                  HapticFeedback.heavyImpact();
+                  await _handleToggleRecording(context);
+                },
+                borderRadius: BorderRadius.circular(20),
+                child: Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 12,
+                    vertical: 5,
+                  ),
+                  decoration: BoxDecoration(
+                    color: isRecActive
+                        ? const Color(0xFFDC2626)
+                        : const Color(0xFF1E2638),
+                    borderRadius: BorderRadius.circular(20),
+                    border: Border.all(
+                      color: isRecActive ? Colors.redAccent : Colors.white24,
                     ),
                   ),
-                  const SizedBox(width: 6),
-                  Text(
-                    isRecActive
-                        ? 'REC ${_formatDuration(recDuration)}'
-                        : (isLive ? 'LIVE' : 'START REC'),
-                    style: const TextStyle(
-                      color: Colors.white,
-                      fontSize: 11,
-                      fontWeight: FontWeight.bold,
-                      letterSpacing: 0.5,
-                    ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Container(
+                        width: 7,
+                        height: 7,
+                        decoration: BoxDecoration(
+                          color: isRecActive ? Colors.white : Colors.red,
+                          shape: BoxShape.circle,
+                        ),
+                      ),
+                      const SizedBox(width: 6),
+                      Text(
+                        isRecActive
+                            ? 'REC ${_formatDuration(recDuration)}'
+                            : 'START REC',
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontSize: 11,
+                          fontWeight: FontWeight.bold,
+                          letterSpacing: 0.5,
+                        ),
+                      ),
+                    ],
                   ),
-                ],
+                ),
               ),
-            ),
+            ],
           ),
 
           // 2. Przycisk Zapisz Highlight
@@ -4226,7 +4777,11 @@ class _PhoneBScorerScreenState extends State<PhoneBScorerScreen>
               child: const Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  Icon(Icons.star_rounded, size: 14, color: AppTheme.amberAccent),
+                  Icon(
+                    Icons.star_rounded,
+                    size: 14,
+                    color: AppTheme.amberAccent,
+                  ),
                   SizedBox(width: 5),
                   Text(
                     'HIGHLIGHT',
@@ -4304,12 +4859,18 @@ class _PhoneBScorerScreenState extends State<PhoneBScorerScreen>
               decoration: BoxDecoration(
                 color: AppTheme.cyanAccent.withValues(alpha: 0.14),
                 borderRadius: BorderRadius.circular(20),
-                border: Border.all(color: AppTheme.cyanAccent.withValues(alpha: 0.6)),
+                border: Border.all(
+                  color: AppTheme.cyanAccent.withValues(alpha: 0.6),
+                ),
               ),
               child: const Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  Icon(Icons.palette_outlined, size: 14, color: AppTheme.cyanAccent),
+                  Icon(
+                    Icons.palette_outlined,
+                    size: 14,
+                    color: AppTheme.cyanAccent,
+                  ),
                   SizedBox(width: 5),
                   Text(
                     'TABLICA',
@@ -4339,11 +4900,19 @@ class _PhoneBScorerScreenState extends State<PhoneBScorerScreen>
                     : Colors.white38,
               ),
               const SizedBox(width: 6),
-              const Icon(Icons.battery_5_bar, size: 14, color: AppTheme.greenLive),
+              const Icon(
+                Icons.battery_5_bar,
+                size: 14,
+                color: AppTheme.greenLive,
+              ),
               const SizedBox(width: 3),
               const Text(
                 '85%',
-                style: TextStyle(fontSize: 10, color: Colors.white70, fontWeight: FontWeight.bold),
+                style: TextStyle(
+                  fontSize: 10,
+                  color: Colors.white70,
+                  fontWeight: FontWeight.bold,
+                ),
               ),
             ],
           ),
@@ -4533,10 +5102,7 @@ class _PhoneBScorerScreenState extends State<PhoneBScorerScreen>
   ) {
     final items = [
       {'label': 'SCORER', 'icon': Icons.sports_score},
-      {
-        'label': 'KAMERA',
-        'icon': Icons.camera_alt_outlined,
-      },
+      {'label': 'KAMERA', 'icon': Icons.camera_alt_outlined},
       {'label': 'STATS', 'icon': Icons.analytics_outlined},
       {'label': 'WIDEO REC', 'icon': Icons.video_settings},
       {'label': 'STREAM', 'icon': Icons.stream},
@@ -4578,7 +5144,8 @@ class _PhoneBScorerScreenState extends State<PhoneBScorerScreen>
                   setState(() {
                     _selectedNavIndex = 1;
                     _isControlsHidden = true;
-                    if (MediaQuery.of(context).orientation == Orientation.landscape) {
+                    if (MediaQuery.of(context).orientation ==
+                        Orientation.landscape) {
                       _isLandscapeFullScreenPreview = true;
                     }
                   });

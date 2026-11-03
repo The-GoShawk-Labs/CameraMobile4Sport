@@ -157,4 +157,57 @@ class CameraSettings {
     'isHudVisible': isHudVisible,
     'storageFolder': storageFolder,
   };
+
+  factory CameraSettings.fromMap(Map<String, dynamic> map) {
+    final resStr = map['resolution'] as String?;
+    final fpsStr = map['fps'] as String?;
+    final lensStr = map['lens'] as String?;
+    final focusMap = map['focusPoint'] as Map?;
+    final expMap = map['exposurePoint'] as Map?;
+
+    return CameraSettings(
+      resolution: VideoResolution.values.firstWhere(
+        (r) => r.name == resStr || r.label.contains(resStr ?? ''),
+        orElse: () => VideoResolution.res1080p,
+      ),
+      fps: VideoFps.values.firstWhere(
+        (f) => f.name == fpsStr || f.fps == (map['fps'] is num ? (map['fps'] as num).toInt() : -1),
+        orElse: () => VideoFps.fps60,
+      ),
+      lens: CameraLens.values.firstWhere(
+        (l) => l.name == lensStr,
+        orElse: () => CameraLens.wide,
+      ),
+      zoom: (map['zoom'] as num?)?.toDouble() ?? 1.0,
+      minZoomLevel: (map['minZoomLevel'] as num?)?.toDouble() ?? 1.0,
+      maxZoomLevel: (map['maxZoomLevel'] as num?)?.toDouble() ?? 8.0,
+      exposureOffset: (map['exposureOffset'] as num?)?.toDouble() ?? 0.0,
+      minExposureOffset: (map['minExposureOffset'] as num?)?.toDouble() ?? -2.0,
+      maxExposureOffset: (map['maxExposureOffset'] as num?)?.toDouble() ?? 2.0,
+      exposureStep: (map['exposureStep'] as num?)?.toDouble() ?? 0.1,
+      isFocusLocked: map['isFocusLocked'] as bool? ?? false,
+      isExposureLocked: map['isExposureLocked'] as bool? ?? false,
+      isManualFocusMode: map['isManualFocusMode'] as bool? ?? false,
+      focusPoint: focusMap != null
+          ? Offset(
+              (focusMap['dx'] as num?)?.toDouble() ?? 0.5,
+              (focusMap['dy'] as num?)?.toDouble() ?? 0.5,
+            )
+          : null,
+      exposurePoint: expMap != null
+          ? Offset(
+              (expMap['dx'] as num?)?.toDouble() ?? 0.5,
+              (expMap['dy'] as num?)?.toDouble() ?? 0.5,
+            )
+          : null,
+      isStabilizationEnabled: map['isStabilizationEnabled'] as bool? ?? true,
+      isMicrophoneEnabled: map['isMicrophoneEnabled'] as bool? ?? true,
+      bitrateMbps: (map['bitrateMbps'] as num?)?.toDouble() ?? 8.0,
+      isHudVisible: map['isHudVisible'] as bool? ?? true,
+      storageFolder: map['storageFolder'] as String? ?? 'Movies/CameraMobile4Sport/mecze',
+    );
+  }
 }
+
+typedef CameraConfig = CameraSettings;
+

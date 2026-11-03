@@ -1007,29 +1007,29 @@ class _PhoneBMatchSetupScreenState extends State<PhoneBMatchSetupScreen> {
 
   Widget _buildColorPickerRow(Color selectedColor, ValueChanged<Color> onSelect) {
     return Row(
-      mainAxisAlignment: MainAxisAlignment.spaceBetween,
       children: _palette.map((color) {
         final isSel = color.toARGB32() == selectedColor.toARGB32();
-        return GestureDetector(
-          behavior: HitTestBehavior.opaque,
-          onTap: () => onSelect(color),
-          child: SizedBox(
-            width: 40,
-            height: 44,
-            child: Center(
-              child: Container(
-                width: 26,
-                height: 26,
-                decoration: BoxDecoration(
-                  color: color,
-                  shape: BoxShape.circle,
-                  border: Border.all(
-                    color: isSel ? Colors.white : Colors.transparent,
-                    width: isSel ? 2.5 : 1,
+        return Expanded(
+          child: GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: () => onSelect(color),
+            child: SizedBox(
+              height: 44,
+              child: Center(
+                child: Container(
+                  width: 26,
+                  height: 26,
+                  decoration: BoxDecoration(
+                    color: color,
+                    shape: BoxShape.circle,
+                    border: Border.all(
+                      color: isSel ? Colors.white : Colors.transparent,
+                      width: isSel ? 2.5 : 1,
+                    ),
+                    boxShadow: isSel
+                        ? [BoxShadow(color: color.withValues(alpha: 0.6), blurRadius: 8)]
+                        : null,
                   ),
-                  boxShadow: isSel
-                      ? [BoxShadow(color: color.withValues(alpha: 0.6), blurRadius: 8)]
-                      : null,
                 ),
               ),
             ),

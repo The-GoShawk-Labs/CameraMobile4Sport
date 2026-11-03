@@ -5,11 +5,15 @@ import 'package:volleylive/presentation/providers/camera_provider.dart';
 class CameraControlsOverlay extends StatefulWidget {
   final CameraProvider camera;
   final bool isLandscape;
+  final double? topOffset;
+  final double? bottomOffset;
 
   const CameraControlsOverlay({
     super.key,
     required this.camera,
     this.isLandscape = false,
+    this.topOffset,
+    this.bottomOffset,
   });
 
   @override
@@ -24,10 +28,12 @@ class _CameraControlsOverlayState extends State<CameraControlsOverlay> {
   Widget build(BuildContext context) {
     final camera = widget.camera;
     final settings = camera.settings;
+    final effectiveTop = widget.topOffset ?? (widget.isLandscape ? 56.0 : 88.0);
+    final effectiveBottom = widget.bottomOffset ?? (widget.isLandscape ? 60.0 : 120.0);
 
     if (!settings.isHudVisible) {
       return Positioned(
-        top: widget.isLandscape ? 16 : 80,
+        top: widget.topOffset ?? (widget.isLandscape ? 16.0 : 80.0),
         right: 16,
         child: SafeArea(
           child: Material(
@@ -71,10 +77,13 @@ class _CameraControlsOverlayState extends State<CameraControlsOverlay> {
         // BOCZNY PANEL STEROWANIA KAMERĄ (ZOOM & EXPOSURE & FOCUS)
         Positioned(
           right: 16,
-          top: widget.isLandscape ? 12 : null,
-          bottom: widget.isLandscape ? 12 : 120,
+          top: effectiveTop,
+          bottom: effectiveBottom,
           child: SafeArea(
+            top: false,
+            bottom: false,
             child: SingleChildScrollView(
+              physics: const ClampingScrollPhysics(),
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
@@ -93,7 +102,7 @@ class _CameraControlsOverlayState extends State<CameraControlsOverlay> {
                     },
                     tooltip: 'Kompensacja ekspozycji (Jasność)',
                   ),
-                  SizedBox(height: widget.isLandscape ? 6 : 12),
+                  SizedBox(height: widget.isLandscape ? 4 : 8),
 
                   // PRZYCISK ROZWIJANIA SUWAKA ZOOMU
                   _buildControlButton(
@@ -108,7 +117,7 @@ class _CameraControlsOverlayState extends State<CameraControlsOverlay> {
                     },
                     tooltip: 'Przybliżenie / Zoom',
                   ),
-                  SizedBox(height: widget.isLandscape ? 6 : 12),
+                  SizedBox(height: widget.isLandscape ? 4 : 8),
 
                   // PRZEŁĄCZNIK BLOKADY OSTROŚCI (AF / FOCUS LOCK)
                   _buildControlButton(
@@ -119,7 +128,7 @@ class _CameraControlsOverlayState extends State<CameraControlsOverlay> {
                     onTap: () => camera.toggleFocusLock(),
                     tooltip: 'Blokada ostrości (AF)',
                   ),
-                  SizedBox(height: widget.isLandscape ? 6 : 12),
+                  SizedBox(height: widget.isLandscape ? 4 : 8),
 
                   // PRZEŁĄCZNIK BLOKADY EKSPOZYCJI (AE LOCK)
                   _buildControlButton(
@@ -132,7 +141,7 @@ class _CameraControlsOverlayState extends State<CameraControlsOverlay> {
                   ),
 
                   if (settings.isManualFocusMode || settings.exposureOffset != 0.0 || settings.isExposureLocked || settings.isFocusLocked) ...[
-                    SizedBox(height: widget.isLandscape ? 6 : 12),
+                    SizedBox(height: widget.isLandscape ? 4 : 8),
                     // PRZYCISK RESETU DO USTAWIEŃ AUTOMATYCZNYCH
                     IconButton(
                       icon: const Icon(Icons.refresh, color: Colors.white70, size: 20),
@@ -154,9 +163,11 @@ class _CameraControlsOverlayState extends State<CameraControlsOverlay> {
         if (_showExposureSlider)
           Positioned(
             right: 76,
-            top: widget.isLandscape ? 60 : 120,
-            bottom: widget.isLandscape ? 80 : 130,
+            top: effectiveTop,
+            bottom: effectiveBottom,
             child: SafeArea(
+              top: false,
+              bottom: false,
               child: Container(
                 width: 56,
                 padding: const EdgeInsets.symmetric(vertical: 12),
@@ -224,9 +235,11 @@ class _CameraControlsOverlayState extends State<CameraControlsOverlay> {
         if (_showZoomSlider)
           Positioned(
             right: 76,
-            top: widget.isLandscape ? 60 : 120,
-            bottom: widget.isLandscape ? 80 : 130,
+            top: effectiveTop,
+            bottom: effectiveBottom,
             child: SafeArea(
+              top: false,
+              bottom: false,
               child: Container(
                 width: 56,
                 padding: const EdgeInsets.symmetric(vertical: 12),
@@ -310,8 +323,8 @@ class _CameraControlsOverlayState extends State<CameraControlsOverlay> {
         onTap: onTap,
         borderRadius: BorderRadius.circular(16),
         child: Container(
-          width: 52,
-          height: 52,
+          width: widget.isLandscape ? 48 : 52,
+          height: widget.isLandscape ? 46 : 52,
           padding: const EdgeInsets.symmetric(vertical: 2, horizontal: 2),
           decoration: BoxDecoration(
             color: isActive ? activeColor.withValues(alpha: 0.25) : Colors.black.withValues(alpha: 0.65),
