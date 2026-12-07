@@ -5,6 +5,7 @@ import 'package:volleylive/data/models/p2p_message.dart';
 import 'package:volleylive/domain/models/match_session.dart';
 import 'package:volleylive/domain/models/score_event.dart';
 import 'package:volleylive/domain/models/scoreboard_burn_in_state.dart';
+import 'package:volleylive/domain/models/streaming_config.dart';
 import 'package:volleylive/domain/services/match_engine.dart';
 import 'package:volleylive/domain/services/native_stream_burner_bridge.dart';
 
@@ -17,6 +18,9 @@ class MatchProvider extends ChangeNotifier {
 
   final _sessionStreamController = StreamController<MatchSession>.broadcast();
   Stream<MatchSession> get sessionStream => _sessionStreamController.stream;
+
+  final _matchClockController = StreamController<String>.broadcast();
+  Stream<String> get matchClockStream => _matchClockController.stream;
 
   late MatchSession _currentSession;
   Timer? _timeoutTimer;
@@ -73,6 +77,7 @@ class MatchProvider extends ChangeNotifier {
       _isMatchTimerRunning = true;
       _stopwatch.start();
       _tickerTimer?.cancel();
+      _notifyScoreboardBridge();
       _tickerTimer = Timer.periodic(const Duration(seconds: 1), (_) {
         _notifyScoreboardBridge();
         notifyListeners();
@@ -87,7 +92,8 @@ class MatchProvider extends ChangeNotifier {
     _stopwatch.stop();
     _isMatchTimerRunning = false;
     _accumulatedDuration = Duration.zero;
-    _notifyScoreboardBridge();
+    NativeStreamBurnerBridge().resetMatchClock();
+    _notifyScoreboardBridge(forceClockReset: true);
     notifyListeners();
   }
 
@@ -106,20 +112,38 @@ class MatchProvider extends ChangeNotifier {
       timeoutsA: _currentSession.timeoutsA,
       timeoutsB: _currentSession.timeoutsB,
       isMatchFinished: _currentSession.isMatchOver,
+      matchElapsedSeconds: matchDuration.inSeconds,
+      isMatchTimerRunning: _isMatchTimerRunning,
+      matchClock: formattedMatchDuration,
     );
   }
 
-  void _notifyScoreboardBridge({String? toastOverride}) {
+  void _notifyScoreboardBridge({
+    String? toastOverride,
+    bool forceClockReset = false,
+  }) {
     final toast = toastOverride ?? _activeSpecialEvent ?? '';
     final clockText = formattedMatchDuration;
+    final bridge = NativeStreamBurnerBridge();
+    _matchClockController.add(clockText);
     _sessionStreamController.add(_currentSession);
-    NativeStreamBurnerBridge().updateScoreboard(
+    bridge.updateScoreboard(
       VolleyballScoreboardState.fromMatchSession(
         _currentSession,
         eventTag: toast,
         toastMessage: toast,
+        anchorPosition: ScoreboardAnchorPosition.fromName(
+          bridge.lastAnchorPosition,
+        ),
         matchClock: clockText,
+        style: ScoreboardThemeStyle.values.firstWhere(
+          (s) => s.name == bridge.lastStyle,
+          orElse: () => ScoreboardThemeStyle.tvProBroadcast,
+        ),
+        isOverlayVisible: bridge.isOverlayVisible,
+        scale: bridge.overlayScale,
       ),
+      force: forceClockReset,
     );
   }
 
@@ -141,7 +165,32 @@ class MatchProvider extends ChangeNotifier {
           : (payload.servingTeam == 'B' ? ServingTeam.teamB : ServingTeam.none),
       isMatchOver: payload.isMatchFinished,
     );
-    _notifyScoreboardBridge();
+    bool didResetClock = false;
+    if (payload.matchElapsedSeconds != null || payload.isMatchTimerRunning != null) {
+      final targetSeconds = (payload.matchElapsedSeconds ?? matchDuration.inSeconds).clamp(0, 86400);
+      final targetRunning = payload.isMatchTimerRunning ?? _isMatchTimerRunning;
+      final prevDuration = matchDuration.inSeconds;
+      _accumulatedDuration = Duration(seconds: targetSeconds);
+      _stopwatch.reset();
+      if (targetRunning) {
+        _isMatchTimerRunning = true;
+        _stopwatch.start();
+        _tickerTimer?.cancel();
+        _tickerTimer = Timer.periodic(const Duration(seconds: 1), (_) {
+          _notifyScoreboardBridge();
+          notifyListeners();
+        });
+      } else {
+        _tickerTimer?.cancel();
+        _stopwatch.stop();
+        _isMatchTimerRunning = false;
+        if (targetSeconds == 0 && prevDuration > 0) {
+          NativeStreamBurnerBridge().resetMatchClock();
+          didResetClock = true;
+        }
+      }
+    }
+    _notifyScoreboardBridge(forceClockReset: didResetClock);
     notifyListeners();
   }
 
@@ -418,6 +467,7 @@ class MatchProvider extends ChangeNotifier {
     _specialEventTimer?.cancel();
     _scoreEventsController.close();
     _sessionStreamController.close();
+    _matchClockController.close();
     super.dispose();
   }
 }

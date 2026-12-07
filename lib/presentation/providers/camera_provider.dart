@@ -4,6 +4,7 @@ import 'package:camera/camera.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:volleylive/core/services/power_guard_service.dart';
 import 'package:volleylive/core/services/video_storage_service.dart';
 import 'package:volleylive/core/utils/camera_frame_converter.dart';
 import 'package:volleylive/domain/models/camera_config.dart';
@@ -36,7 +37,12 @@ class CameraProvider extends ChangeNotifier {
   CameraSettings _settings = const CameraSettings();
   bool _isTripodLocked = false;
   double _audioLevel = 0.65; // 0.0 do 1.0 (VU Meter)
-  final int _batteryLevel = 85;
+  int _batteryLevel = 85;
+  bool _isCharging = false;
+  double _batteryTempC = 0.0;
+  String _thermalState = 'nominal';
+  bool _isIgnoringBatteryOptimizations = true;
+  Timer? _healthPollTimer;
   String _pairedHostCode = '';
 
   RecordingType _recordingType = RecordingType.programWithScoreboard;
@@ -69,6 +75,9 @@ class CameraProvider extends ChangeNotifier {
     final bool shouldEnableAudioSim =
         enableAudioSim ?? !Platform.environment.containsKey('FLUTTER_TEST');
     _initListeners(enableAudioSim: shouldEnableAudioSim);
+    if (!Platform.environment.containsKey('FLUTTER_TEST')) {
+      _startDeviceHealthMonitoring();
+    }
     _loadSavedStorageFolder();
     _recordingService.storageService.ensureInitialDirectoriesCreated();
   }
@@ -149,7 +158,42 @@ class CameraProvider extends ChangeNotifier {
   bool get isTripodLocked => _isTripodLocked;
   double get audioLevel => _audioLevel;
   int get batteryLevel => _batteryLevel;
+  bool get isCharging => _isCharging;
+  double get batteryTempC => _batteryTempC;
+  String get thermalState => _thermalState;
+  bool get isIgnoringBatteryOptimizations => _isIgnoringBatteryOptimizations;
+  bool get isThermalWarning =>
+      _thermalState == 'severe' ||
+      _thermalState == 'critical' ||
+      _thermalState == 'emergency';
+  bool get isLowBatteryWarning =>
+      !_isCharging && _batteryLevel > 0 && _batteryLevel <= 15;
   String get pairedHostCode => _pairedHostCode;
+
+  Future<void> refreshDeviceHealth() async {
+    final health = await PowerGuardService.getDeviceHealth();
+    final changed = _batteryLevel != health.batteryLevel ||
+        _isCharging != health.isCharging ||
+        _thermalState != health.thermalState ||
+        _isIgnoringBatteryOptimizations != health.isIgnoringBatteryOptimizations ||
+        (_batteryTempC - health.batteryTempC).abs() >= 0.5;
+    _batteryLevel = health.batteryLevel;
+    _isCharging = health.isCharging;
+    _batteryTempC = health.batteryTempC;
+    _thermalState = health.thermalState;
+    _isIgnoringBatteryOptimizations = health.isIgnoringBatteryOptimizations;
+    if (changed) {
+      notifyListeners();
+    }
+  }
+
+  void _startDeviceHealthMonitoring() {
+    unawaited(refreshDeviceHealth());
+    _healthPollTimer?.cancel();
+    _healthPollTimer = Timer.periodic(const Duration(seconds: 30), (_) {
+      unawaited(refreshDeviceHealth());
+    });
+  }
 
   MasterRecordingResult? get lastRecordingResult =>
       _recordingService.lastRecordingResult;
@@ -534,9 +578,19 @@ class CameraProvider extends ChangeNotifier {
           _lastFrameTimestamp = now;
 
           try {
+            final rotationDegrees = CameraFrameConverter.computeRotationDegrees(
+              sensorOrientation: controller.description.sensorOrientation,
+              lensDirection: controller.description.lensDirection,
+              deviceOrientation: controller.value.deviceOrientation,
+            );
+            final mirrorHorizontal =
+                controller.description.lensDirection ==
+                CameraLensDirection.front;
             final jpeg = await CameraFrameConverter.convertYuvToJpeg(
               image,
               quality: _isLiveTransmitting ? 62 : 75,
+              rotationDegrees: rotationDegrees,
+              mirrorHorizontal: mirrorHorizontal,
             );
             if (jpeg != null) {
               frameCounter++;
@@ -869,7 +923,13 @@ class CameraProvider extends ChangeNotifier {
   }
 
   void toggleTripodLock() {
-    _isTripodLocked = !_isTripodLocked;
+    setTripodLocked(!_isTripodLocked);
+  }
+
+  void setTripodLocked(bool locked) {
+    if (_isTripodLocked == locked) return;
+    _isTripodLocked = locked;
+    unawaited(PowerGuardService.setScreenDimmed(locked));
     notifyListeners();
   }
 
@@ -1055,6 +1115,11 @@ class CameraProvider extends ChangeNotifier {
 
   @override
   void dispose() {
+    _healthPollTimer?.cancel();
+    _healthPollTimer = null;
+    if (_isTripodLocked) {
+      unawaited(PowerGuardService.setScreenDimmed(false));
+    }
     _audioSimTimer?.cancel();
     _scoreEventsSub?.cancel();
     _matchSessionSub?.cancel();

@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:volleylive/core/services/power_guard_service.dart';
 import 'package:volleylive/core/utils/pairing_scheme_helper.dart';
 import 'package:volleylive/data/models/p2p_message.dart';
 import 'package:volleylive/data/repositories/p2p_connection_repository.dart';
@@ -39,6 +40,7 @@ class P2PConnectionProvider extends ChangeNotifier {
   CameraControlPayload? _lastReceivedCameraControl;
   bool? _lastReceivedRecorderTrigger;
   PhoneAStatusSyncPayload? _phoneAStatus;
+  StreamConfig? _lastReceivedStreamConfig;
   final StreamController<P2PMessage> _remoteCommandsController =
       StreamController<P2PMessage>.broadcast();
 
@@ -106,6 +108,14 @@ class P2PConnectionProvider extends ChangeNotifier {
       _lastReceivedCameraControl;
   bool? get lastReceivedRecorderTrigger => _lastReceivedRecorderTrigger;
   PhoneAStatusSyncPayload? get phoneAStatus => _phoneAStatus;
+  StreamConfig? get lastReceivedStreamConfig => _lastReceivedStreamConfig;
+  bool get isRemoteStreamLive =>
+      _phoneAStatus?.isStreaming == true ||
+      _phoneAStatus?.streamingState == 'live';
+  bool get isRemoteStreamConnecting =>
+      _phoneAStatus?.streamingState == 'connecting' ||
+      _phoneAStatus?.streamingState == 'preparing' ||
+      _phoneAStatus?.streamingState == 'reconnecting';
   Stream<P2PMessage> get remoteCommandsStream =>
       _remoteCommandsController.stream;
   bool get isSinglePhoneMode =>
@@ -228,9 +238,15 @@ class P2PConnectionProvider extends ChangeNotifier {
         break;
       case P2PMessageType.updateCameraConfig:
       case P2PMessageType.commandRecording:
-      case P2PMessageType.updateStreamConfig:
       case P2PMessageType.commandStream:
       case P2PMessageType.updateOverlayConfig:
+        if (!_remoteCommandsController.isClosed) {
+          _remoteCommandsController.add(msg);
+        }
+        notifyListeners();
+        break;
+      case P2PMessageType.updateStreamConfig:
+        _lastReceivedStreamConfig = StreamConfig.fromMap(msg.payload);
         if (!_remoteCommandsController.isClosed) {
           _remoteCommandsController.add(msg);
         }
@@ -241,6 +257,8 @@ class P2PConnectionProvider extends ChangeNotifier {
         if (_phoneAStatus!.errorMessage != null &&
             _phoneAStatus!.errorMessage!.isNotEmpty) {
           _streamStatusError = _phoneAStatus!.errorMessage;
+        } else {
+          _streamStatusError = null;
         }
         notifyListeners();
         break;
@@ -259,6 +277,11 @@ class P2PConnectionProvider extends ChangeNotifier {
     _serverPort = port;
     _isHost = true;
     _currentRole = role;
+    await PowerGuardService.startBroadcastGuard(
+      withCameraMic: role == DeviceRole.cameraPhoneA,
+      title: 'VolleyLive P2P — Serwer sterowania',
+      subtitle: 'Utrzymywanie ciągłego połączenia między urządzeniami',
+    );
     await _repository.hostMatchSession(
       pairingCode: pairingCode,
       role: _currentRole.idName,
@@ -280,6 +303,11 @@ class P2PConnectionProvider extends ChangeNotifier {
     _serverPort = port;
     _isHost = false;
     _currentRole = role;
+    await PowerGuardService.startBroadcastGuard(
+      withCameraMic: role == DeviceRole.cameraPhoneA,
+      title: 'VolleyLive P2P — Połączenie z kontrolerem',
+      subtitle: 'Ochrona ciągłości sterowania i transmisji meczu',
+    );
     await _repository.joinMatchSession(
       hostAddress: hostAddress,
       pairingCode: pairingCode,
@@ -497,6 +525,7 @@ class P2PConnectionProvider extends ChangeNotifier {
 
   Future<void> disconnect() async {
     await _repository.disconnect();
+    await PowerGuardService.stopBroadcastGuard();
     _isHost = false;
     _currentVideoFrame = null;
     videoFrameNotifier.value = null;
@@ -532,6 +561,7 @@ class P2PConnectionProvider extends ChangeNotifier {
     _remoteCommandsController.close();
     videoFrameNotifier.dispose();
     _repository.disconnect();
+    unawaited(PowerGuardService.stopBroadcastGuard());
     super.dispose();
   }
 }

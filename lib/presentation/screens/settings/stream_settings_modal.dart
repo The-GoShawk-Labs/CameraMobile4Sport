@@ -1,8 +1,11 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 import 'package:volleylive/core/theme/app_theme.dart';
+import 'package:volleylive/domain/models/connection_state.dart';
 import 'package:volleylive/domain/models/streaming_config.dart';
+import 'package:volleylive/presentation/providers/match_provider.dart';
 import 'package:volleylive/presentation/providers/p2p_connection_provider.dart';
 import 'package:volleylive/presentation/providers/streamer_provider.dart';
 
@@ -18,16 +21,45 @@ class _StreamSettingsModalState extends State<StreamSettingsModal> {
   final _urlController = TextEditingController();
   Map<String, dynamic>? _hardwareValidationResult;
   bool _isValidatingHardware = false;
+  bool _isStreamKeyObscured = true;
+  StreamerProvider? _streamerRef;
+
+  P2PConnectionProvider? _maybeWatchP2P(BuildContext context) {
+    try {
+      return Provider.of<P2PConnectionProvider>(context, listen: true);
+    } on ProviderNotFoundException {
+      return null;
+    }
+  }
+
+  P2PConnectionProvider? _maybeReadP2P(BuildContext context) {
+    try {
+      return Provider.of<P2PConnectionProvider>(context, listen: false);
+    } on ProviderNotFoundException {
+      return null;
+    }
+  }
+
+  MatchProvider? _maybeReadMatch(BuildContext context) {
+    try {
+      return Provider.of<MatchProvider>(context, listen: false);
+    } on ProviderNotFoundException {
+      return null;
+    }
+  }
 
   Future<void> _syncToPhoneA(
-    P2PConnectionProvider p2p,
+    P2PConnectionProvider? p2p,
     StreamerProvider streamer,
   ) async {
-    if (p2p.isSinglePhoneMode) return;
+    if (p2p == null || p2p.isSinglePhoneMode) return;
     final rawKey = _keyController.text.trim();
+    final effectiveLocal = await streamer.config.resolveEffectiveStreamKey();
     final resolvedKey = rawKey.isNotEmpty
         ? rawKey
-        : await streamer.config.resolveEffectiveStreamKey();
+        : (effectiveLocal.isNotEmpty
+              ? effectiveLocal
+              : (p2p.phoneAStatus?.streamKey?.trim() ?? ''));
     await p2p.sendUpdateStreamConfig(
       streamer.config.copyWith(streamKey: resolvedKey),
     );
@@ -37,9 +69,14 @@ class _StreamSettingsModalState extends State<StreamSettingsModal> {
   void initState() {
     super.initState();
     final streamer = context.read<StreamerProvider>();
+    final p2p = _maybeReadP2P(context);
     _urlController.text = streamer.config.serverUrl;
     if (streamer.config.streamKey.isNotEmpty) {
       _keyController.text = streamer.config.streamKey;
+    } else if (p2p != null &&
+        !p2p.isSinglePhoneMode &&
+        (p2p.phoneAStatus?.streamKey?.trim().isNotEmpty ?? false)) {
+      _keyController.text = p2p.phoneAStatus!.streamKey!.trim();
     } else {
       streamer.config.resolveEffectiveStreamKey().then((resolved) {
         if (mounted && _keyController.text.isEmpty && resolved.isNotEmpty) {
@@ -50,6 +87,12 @@ class _StreamSettingsModalState extends State<StreamSettingsModal> {
       });
     }
     _runHardwareValidation();
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _streamerRef = context.read<StreamerProvider>();
   }
 
   Future<void> _runHardwareValidation() async {
@@ -66,9 +109,9 @@ class _StreamSettingsModalState extends State<StreamSettingsModal> {
 
   @override
   void dispose() {
-    if (_keyController.text.trim().isNotEmpty) {
-      final streamer = context.read<StreamerProvider>();
-      streamer.saveStreamKey(_keyController.text.trim());
+    final key = _keyController.text.trim();
+    if (key.isNotEmpty && _streamerRef != null) {
+      unawaited(_streamerRef!.saveStreamKey(key));
     }
     _keyController.dispose();
     _urlController.dispose();
@@ -78,7 +121,8 @@ class _StreamSettingsModalState extends State<StreamSettingsModal> {
   @override
   Widget build(BuildContext context) {
     final streamer = context.watch<StreamerProvider>();
-    final p2p = context.watch<P2PConnectionProvider>();
+    final p2p = _maybeWatchP2P(context);
+    final isSingleMode = p2p == null || p2p.isSinglePhoneMode;
     final config = streamer.config;
     final complianceIssues = config.complianceIssues;
 
@@ -127,7 +171,12 @@ class _StreamSettingsModalState extends State<StreamSettingsModal> {
                 ),
               ],
             ),
-            const SizedBox(height: 14),
+            const SizedBox(height: 10),
+
+            if (!isSingleMode) ...[
+              _buildDualSyncBanner(p2p, streamer),
+              const SizedBox(height: 14),
+            ],
 
             // PRESET SELECTOR (YouTube Live Presets & Custom)
             const Text(
@@ -260,6 +309,7 @@ class _StreamSettingsModalState extends State<StreamSettingsModal> {
                           width: is1080 ? 1920 : 1280,
                           height: is1080 ? 1080 : 720,
                         ));
+                        unawaited(_syncToPhoneA(p2p, streamer));
                       },
                     ),
                   ),
@@ -320,7 +370,7 @@ class _StreamSettingsModalState extends State<StreamSettingsModal> {
               decoration: InputDecoration(
                 labelText: 'Punkt końcowy (Ingest Server URL)',
                 labelStyle: const TextStyle(color: AppTheme.cyanAccent),
-                hintText: 'rtmps://a.rtmps.youtube.com/live2',
+                hintText: StreamConfig.defaultYouTubeRtmpUrl,
                 filled: true,
                 fillColor: AppTheme.surfaceCard,
                 border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
@@ -332,6 +382,10 @@ class _StreamSettingsModalState extends State<StreamSettingsModal> {
                     unawaited(_syncToPhoneA(p2p, streamer));
                   },
                   itemBuilder: (context) => [
+                    const PopupMenuItem(
+                      value: 'rtmp://a.rtmp.youtube.com/live2',
+                      child: Text('YouTube Live Główny (RTMP - sprawdzony w OBS)'),
+                    ),
                     const PopupMenuItem(
                       value: 'rtmps://a.rtmps.youtube.com/live2',
                       child: Text('YouTube Live Główny (RTMPS)'),
@@ -365,6 +419,15 @@ class _StreamSettingsModalState extends State<StreamSettingsModal> {
               ),
               onChanged: (val) {
                 streamer.updateStreamConfig(config.copyWith(serverUrl: val));
+                if (val.trim().isNotEmpty) {
+                  unawaited(_syncToPhoneA(p2p, streamer));
+                }
+              },
+              onSubmitted: (val) {
+                if (val.trim().isNotEmpty) {
+                  streamer.setServerUrl(val.trim());
+                  unawaited(_syncToPhoneA(p2p, streamer));
+                }
               },
             ),
 
@@ -373,8 +436,16 @@ class _StreamSettingsModalState extends State<StreamSettingsModal> {
             // STREAM KEY
             TextField(
               controller: _keyController,
-              obscureText: true,
-              style: const TextStyle(color: Colors.white, fontSize: 13),
+              obscureText: _isStreamKeyObscured,
+              autocorrect: false,
+              enableSuggestions: false,
+              keyboardType: TextInputType.visiblePassword,
+              style: TextStyle(
+                color: Colors.white,
+                fontSize: 13,
+                fontFamily: 'monospace',
+                letterSpacing: _isStreamKeyObscured ? 1.5 : 0.6,
+              ),
               decoration: InputDecoration(
                 labelText: config.isCustomRtmp
                     ? 'Klucz Transmisji (Opcjonalny dla własnego RTMP)'
@@ -384,27 +455,123 @@ class _StreamSettingsModalState extends State<StreamSettingsModal> {
                     ? 'Wpisz klucz lub zostaw puste jeśli jest w URL'
                     : 'Wklej klucz strumienia YouTube',
                 hintStyle: const TextStyle(color: Colors.white30),
+                helperText: _keyController.text.trim().isNotEmpty
+                    ? 'Długość klucza: ${_keyController.text.trim().length} zn. • ${_isStreamKeyObscured ? 'Kliknij ikonę oka, aby podejrzeć' : 'Podgląd jawny aktywny'}'
+                    : (config.isCustomRtmp
+                          ? 'Opcjonalny dla własnego RTMP z pełną ścieżką'
+                          : 'Format YouTube np. xxxx-xxxx-xxxx-xxxx-xxxx • Kliknij oko, aby podejrzeć'),
+                helperMaxLines: 2,
+                helperStyle: const TextStyle(color: Colors.white54, fontSize: 10),
                 filled: true,
                 fillColor: AppTheme.surfaceCard,
                 border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
-                suffixIcon: IconButton(
-                  icon: const Icon(Icons.save, color: AppTheme.greenLive),
-                  tooltip: 'Zapisz bezpiecznie w Keystore',
-                  onPressed: () async {
-                    if (_keyController.text.trim().isNotEmpty) {
-                      await streamer.saveStreamKey(_keyController.text.trim());
-                      await _syncToPhoneA(p2p, streamer);
-                      if (context.mounted) {
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          const SnackBar(content: Text('Klucz zapisany w sprzętowym magazynie Keystore!')),
+                suffixIcon: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    IconButton(
+                      constraints: const BoxConstraints(minWidth: 36, minHeight: 40),
+                      padding: EdgeInsets.zero,
+                      iconSize: 19,
+                      icon: Icon(
+                        _isStreamKeyObscured
+                            ? Icons.visibility_outlined
+                            : Icons.visibility_off_outlined,
+                        color: _isStreamKeyObscured
+                            ? Colors.white70
+                            : AppTheme.cyanAccent,
+                      ),
+                      tooltip: _isStreamKeyObscured
+                          ? 'Pokaż klucz transmisji'
+                          : 'Ukryj klucz transmisji',
+                      onPressed: () {
+                        setState(() {
+                          _isStreamKeyObscured = !_isStreamKeyObscured;
+                        });
+                      },
+                    ),
+                    IconButton(
+                      constraints: const BoxConstraints(minWidth: 36, minHeight: 40),
+                      padding: EdgeInsets.zero,
+                      iconSize: 18,
+                      icon: const Icon(
+                        Icons.content_paste_rounded,
+                        color: AppTheme.cyanAccent,
+                      ),
+                      tooltip: 'Wklej klucz ze schowka',
+                      onPressed: () async {
+                        final data = await Clipboard.getData(Clipboard.kTextPlain);
+                        final pasted = data?.text?.trim() ?? '';
+                        if (pasted.isEmpty) {
+                          if (context.mounted) {
+                            ScaffoldMessenger.of(context).hideCurrentSnackBar();
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              const SnackBar(content: Text('Schowek jest pusty.')),
+                            );
+                          }
+                          return;
+                        }
+                        _keyController.text = pasted;
+                        _keyController.selection = TextSelection.collapsed(
+                          offset: pasted.length,
                         );
-                      }
-                    }
-                  },
+                        streamer.updateStreamConfig(
+                          config.copyWith(streamKey: pasted),
+                        );
+                        await streamer.saveStreamKey(pasted);
+                        await _syncToPhoneA(p2p, streamer);
+                        if (mounted) {
+                          setState(() {});
+                        }
+                        if (context.mounted) {
+                          ScaffoldMessenger.of(context).hideCurrentSnackBar();
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            const SnackBar(
+                              content: Text('Wklejono i zapisano klucz transmisji!'),
+                            ),
+                          );
+                        }
+                      },
+                    ),
+                    if (_keyController.text.isNotEmpty)
+                      IconButton(
+                        constraints: const BoxConstraints(minWidth: 34, minHeight: 40),
+                        padding: EdgeInsets.zero,
+                        iconSize: 18,
+                        icon: const Icon(Icons.clear, color: Colors.white54),
+                        tooltip: 'Wyczyść pole klucza',
+                        onPressed: () {
+                          _keyController.clear();
+                          streamer.updateStreamConfig(
+                            config.copyWith(streamKey: ''),
+                          );
+                          setState(() {});
+                        },
+                      ),
+                    IconButton(
+                      constraints: const BoxConstraints(minWidth: 36, minHeight: 40),
+                      padding: EdgeInsets.zero,
+                      iconSize: 19,
+                      icon: const Icon(Icons.save, color: AppTheme.greenLive),
+                      tooltip: 'Zapisz bezpiecznie w Keystore',
+                      onPressed: () async {
+                        if (_keyController.text.trim().isNotEmpty) {
+                          await streamer.saveStreamKey(_keyController.text.trim());
+                          await _syncToPhoneA(p2p, streamer);
+                          if (context.mounted) {
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              const SnackBar(content: Text('Klucz zapisany w sprzętowym magazynie Keystore!')),
+                            );
+                          }
+                        }
+                      },
+                    ),
+                  ],
                 ),
               ),
               onChanged: (val) {
                 streamer.updateStreamConfig(config.copyWith(streamKey: val.trim()));
+                unawaited(_syncToPhoneA(p2p, streamer));
+                setState(() {});
               },
               onSubmitted: (val) async {
                 if (val.trim().isNotEmpty) {
@@ -435,7 +602,7 @@ class _StreamSettingsModalState extends State<StreamSettingsModal> {
                   const SizedBox(width: 8),
                   Expanded(
                     child: Text(
-                      'Zapisany klucz: ${streamer.maskedStreamKey}\n(Szyfrowany w Android Keystore / iOS Keychain)',
+                      'Zapisany klucz: ${(!isSingleMode && streamer.maskedStreamKey == 'Brak klucza' && (p2p.phoneAStatus?.hasStreamKey == true)) ? (p2p.phoneAStatus?.maskedStreamKey ?? 'Zapisany na Phone A') : streamer.maskedStreamKey}\n(Szyfrowany w Android Keystore / iOS Keychain)',
                       style: const TextStyle(fontSize: 11, color: AppTheme.greenLive),
                     ),
                   ),
@@ -575,10 +742,11 @@ class _StreamSettingsModalState extends State<StreamSettingsModal> {
                     ),
                     icon: const Icon(Icons.sensors, size: 18),
                     label: Text(
-                      p2p.isSinglePhoneMode ? 'ZAPISZ I START LIVE' : 'ZAPISZ I START NA KAMERZE',
+                      isSingleMode ? 'ZAPISZ I START LIVE' : 'ZAPISZ I START NA KAMERZE',
                       style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 12),
                     ),
                     onPressed: () async {
+                      final match = _maybeReadMatch(context);
                       if (_urlController.text.trim().isNotEmpty) {
                         streamer.setServerUrl(_urlController.text.trim());
                       }
@@ -586,16 +754,65 @@ class _StreamSettingsModalState extends State<StreamSettingsModal> {
                       if (rawKey.isNotEmpty) {
                         await streamer.saveStreamKey(rawKey);
                       }
+                      final storedKey = await streamer.config.resolveEffectiveStreamKey();
                       final resolvedKey = rawKey.isNotEmpty
                           ? rawKey
-                          : await streamer.config.resolveEffectiveStreamKey();
+                          : (storedKey.isNotEmpty
+                                ? storedKey
+                                : (p2p?.phoneAStatus?.streamKey?.trim() ?? ''));
+                      final phoneAHasKey =
+                          !isSingleMode && (p2p.phoneAStatus?.hasStreamKey == true);
                       final effectiveCfg = streamer.config.copyWith(
                         serverUrl: _urlController.text.trim().isNotEmpty
                             ? _urlController.text.trim()
                             : streamer.config.serverUrl,
                         streamKey: resolvedKey,
                       );
-                      if (!p2p.isSinglePhoneMode) {
+                      if (effectiveCfg.serverUrl.trim().isEmpty ||
+                          (effectiveCfg.requiresStreamKey &&
+                              resolvedKey.isEmpty &&
+                              !phoneAHasKey)) {
+                        if (context.mounted) {
+                          ScaffoldMessenger.of(context).hideCurrentSnackBar();
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            const SnackBar(
+                              backgroundColor: Color(0xFFE53935),
+                              content: Text(
+                                'Wklej klucz strumienia YouTube przed rozpoczęciem transmisji Live!',
+                                style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold),
+                              ),
+                              duration: Duration(seconds: 3),
+                            ),
+                          );
+                        }
+                        return;
+                      }
+                      streamer.updateStreamConfig(effectiveCfg);
+                      if (!isSingleMode) {
+                        if (p2p.connectionState != CameraConnectionState.connected) {
+                          if (context.mounted) {
+                            ScaffoldMessenger.of(context).hideCurrentSnackBar();
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              const SnackBar(
+                                backgroundColor: Color(0xFFE53935),
+                                content: Text(
+                                  'Brak połączenia P2P z kamerą Phone A. Połącz urządzenia przed uruchomieniem transmisji Live.',
+                                  style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold),
+                                ),
+                                duration: Duration(seconds: 3),
+                              ),
+                            );
+                          }
+                          return;
+                        }
+                        if (match != null) {
+                          await p2p.sendUpdateOverlayConfig(
+                            streamer.buildOverlayBurnInState(match.session),
+                            useThreeLetterAcronyms: streamer.useThreeLetterAcronyms,
+                            showServeIndicator: streamer.showServeIndicator,
+                            showTimeoutCountdown: streamer.showTimeoutCountdown,
+                          );
+                        }
                         await p2p.sendUpdateStreamConfig(effectiveCfg);
                         await p2p.sendCommandStream(
                           action: 'start',
@@ -616,6 +833,74 @@ class _StreamSettingsModalState extends State<StreamSettingsModal> {
     ),
   );
 }
+
+  Widget _buildDualSyncBanner(
+    P2PConnectionProvider p2p,
+    StreamerProvider streamer,
+  ) {
+    final isConnected = p2p.connectionState == CameraConnectionState.connected;
+    final phoneAStatus = p2p.phoneAStatus;
+    final hasRemoteKey =
+        (phoneAStatus?.hasStreamKey ?? false) ||
+        streamer.config.streamKey.trim().isNotEmpty ||
+        streamer.config.credentialReference.isNotEmpty;
+    final keyLabel =
+        (phoneAStatus?.maskedStreamKey != null &&
+                phoneAStatus!.maskedStreamKey!.isNotEmpty &&
+                phoneAStatus.maskedStreamKey != 'Brak klucza')
+            ? phoneAStatus.maskedStreamKey!
+            : streamer.maskedStreamKey;
+    final color = isConnected ? AppTheme.greenLive : AppTheme.amberAccent;
+
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: 0.12),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: color.withValues(alpha: 0.55)),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Icon(
+            isConnected ? Icons.sync : Icons.sync_problem,
+            color: color,
+            size: 18,
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  isConnected
+                      ? 'TRYB DUAL: Zsynchronizowano z kamerą Phone A (${p2p.remoteDeviceName})'
+                      : 'TRYB DUAL: Kamera Phone A niepołączona — zapisz ustawienia, zostaną wysłane po połączeniu',
+                  style: TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.bold,
+                    color: color,
+                  ),
+                ),
+                if (isConnected) ...[
+                  const SizedBox(height: 2),
+                  Text(
+                    hasRemoteKey
+                        ? 'Klucz transmisji gotowy na Phone A ($keyLabel)'
+                        : 'Wpisz klucz YouTube / RTMP — zostanie wysłany bezpośrednio na kamerę Phone A',
+                    style: const TextStyle(
+                      fontSize: 10,
+                      color: Colors.white70,
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
 
   Widget _buildSpecBadge(String text) {
     return Container(

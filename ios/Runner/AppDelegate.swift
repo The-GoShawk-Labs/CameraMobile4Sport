@@ -24,9 +24,10 @@ import HaishinKit
     private var telemetryTimer: Timer?
     private var reconnectTimer: Timer?
     private var retryCount: Int = 0
-    private let maxRetries: Int = 3
+    private let maxRetries: Int = 60
     private var isUserStopped: Bool = false
     private var isStreamingActive: Bool = false
+    private var previousBrightness: CGFloat?
 
     override func application(
         _ application: UIApplication,
@@ -41,8 +42,14 @@ import HaishinKit
             name: "com.goshawk.volleylive/stream_events",
             binaryMessenger: controller.binaryMessenger
         )
+        let powerGuardChannel = FlutterMethodChannel(
+            name: "com.goshawk.volleylive/power_guard",
+            binaryMessenger: controller.binaryMessenger
+        )
 
         eventChannel.setStreamHandler(self)
+        setupPowerGuardChannel(powerGuardChannel)
+        registerAudioInterruptionObserver()
 
         methodChannel.setMethodCallHandler { [weak self] (call, result) in
             guard let self = self else { return }
@@ -227,10 +234,135 @@ import HaishinKit
         currentStreamKey = key
         retryCount = 0
 
+        configureAudioSessionForBroadcast()
+        DispatchQueue.main.async {
+            UIApplication.shared.isIdleTimerDisabled = true
+        }
+
         eventSink?(["status": "CONNECTING", "details": "Łączenie z punktem końcowym \(url)..."])
 
         // RTMPConnection handles both rtmp:// and rtmps:// with SSL/TLS on port 443
         rtmpConnection.connect(url)
+    }
+
+    private func configureAudioSessionForBroadcast() {
+        let session = AVAudioSession.sharedInstance()
+        do {
+            try session.setCategory(
+                .playAndRecord,
+                mode: .videoRecording,
+                options: [.defaultToSpeaker, .allowBluetooth, .mixWithOthers]
+            )
+            try session.setActive(true)
+        } catch {
+            NSLog("AVAudioSession setup warning: \(error.localizedDescription)")
+        }
+    }
+
+    private func registerAudioInterruptionObserver() {
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(handleAudioInterruption(_:)),
+            name: AVAudioSession.interruptionNotification,
+            object: AVAudioSession.sharedInstance()
+        )
+    }
+
+    @objc private func handleAudioInterruption(_ notification: Notification) {
+        guard let userInfo = notification.userInfo,
+              let typeValue = userInfo[AVAudioSessionInterruptionTypeKey] as? UInt,
+              let type = AVAudioSession.InterruptionType(rawValue: typeValue) else {
+            return
+        }
+        if type == .ended {
+            let optionsValue = userInfo[AVAudioSessionInterruptionOptionKey] as? UInt ?? 0
+            let options = AVAudioSession.InterruptionOptions(rawValue: optionsValue)
+            if options.contains(.shouldResume) && !isUserStopped && !currentRtmpUrl.isEmpty {
+                configureAudioSessionForBroadcast()
+                if !isStreamingActive {
+                    rtmpConnection.connect(currentRtmpUrl)
+                }
+            }
+        }
+    }
+
+    private func setupPowerGuardChannel(_ channel: FlutterMethodChannel) {
+        channel.setMethodCallHandler { [weak self] (call, result) in
+            guard let self = self else { return }
+            switch call.method {
+            case "startKeepAlive":
+                self.configureAudioSessionForBroadcast()
+                DispatchQueue.main.async {
+                    UIApplication.shared.isIdleTimerDisabled = true
+                }
+                result(true)
+
+            case "stopKeepAlive":
+                if !self.isStreamingActive {
+                    DispatchQueue.main.async {
+                        UIApplication.shared.isIdleTimerDisabled = false
+                    }
+                }
+                result(true)
+
+            case "isIgnoringBatteryOptimizations":
+                result(true)
+
+            case "openBatteryOptimizationSettings":
+                if let url = URL(string: UIApplication.openSettingsURLString) {
+                    DispatchQueue.main.async {
+                        UIApplication.shared.open(url, options: [:], completionHandler: nil)
+                    }
+                }
+                result(true)
+
+            case "getDeviceHealth":
+                UIDevice.current.isBatteryMonitoringEnabled = true
+                let rawLevel = UIDevice.current.batteryLevel
+                let batteryLevel = rawLevel >= 0 ? Int(rawLevel * 100) : 100
+                let isCharging = UIDevice.current.batteryState == .charging ||
+                    UIDevice.current.batteryState == .full
+                let thermal: String
+                switch ProcessInfo.processInfo.thermalState {
+                case .nominal:
+                    thermal = "nominal"
+                case .fair:
+                    thermal = "light"
+                case .serious:
+                    thermal = "severe"
+                case .critical:
+                    thermal = "critical"
+                @unknown default:
+                    thermal = "nominal"
+                }
+                result([
+                    "batteryLevel": batteryLevel,
+                    "isCharging": isCharging,
+                    "batteryTempC": 0.0,
+                    "thermalState": thermal,
+                    "isIgnoringBatteryOptimizations": true
+                ])
+
+            case "setScreenDimmed":
+                let args = call.arguments as? [String: Any]
+                let dimmed = args?["dimmed"] as? Bool ?? false
+                DispatchQueue.main.async {
+                    if dimmed {
+                        if self.previousBrightness == nil {
+                            self.previousBrightness = UIScreen.main.brightness
+                        }
+                        UIScreen.main.brightness = 0.02
+                    } else if let prev = self.previousBrightness {
+                        UIScreen.main.brightness = prev
+                        self.previousBrightness = nil
+                    }
+                }
+                result(true)
+
+            default:
+                result(FlutterMethodNotImplemented)
+            }
+        }
     }
 
     @objc private func rtmpStatusHandler(_ notification: Notification) {
@@ -264,7 +396,14 @@ import HaishinKit
 
             if !isUserStopped && retryCount < maxRetries && !currentRtmpUrl.isEmpty && !currentStreamKey.isEmpty {
                 retryCount += 1
-                let delaySeconds = Double(2 * retryCount)
+                let delaySeconds: Double
+                switch retryCount {
+                case 1: delaySeconds = 2.0
+                case 2: delaySeconds = 4.0
+                case 3: delaySeconds = 8.0
+                case 4: delaySeconds = 15.0
+                default: delaySeconds = 20.0
+                }
                 eventSink?([
                     "status": "RECONNECTING",
                     "attempt": retryCount,
@@ -307,15 +446,19 @@ import HaishinKit
 
     private func stopTelemetryLoop() {
         telemetryTimer?.invalidate()
-        telemetryTimer = null
+        telemetryTimer = nil
     }
 
     private func stopBroadcast() {
         isUserStopped = true
         isStreamingActive = false
         reconnectTimer?.invalidate()
-        reconnectTimer = null
+        reconnectTimer = nil
         stopTelemetryLoop()
+
+        DispatchQueue.main.async {
+            UIApplication.shared.isIdleTimerDisabled = false
+        }
 
         rtmpStream?.close()
         rtmpConnection.close()

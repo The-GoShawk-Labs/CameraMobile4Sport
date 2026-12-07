@@ -32,6 +32,19 @@ enum ScoreboardThemeStyle {
 /// - Keyframe Interval (GOP): Strict 2.0 seconds
 /// - Audio: AAC-LC Stereo @ 128 kbps (44.1 kHz / 48 kHz)
 enum YouTubeLivePreset {
+  youtube1080pStudio6800(
+    id: 'youtube_1080p_6800',
+    label: 'YouTube 1080p (6800 kbps Studio)',
+    description: '1080p @ 30 fps | 6800 kbps CBR (Zalecany przez YouTube Studio)',
+    width: 1920,
+    height: 1080,
+    fps: 30,
+    videoBitrateKbps: 6800,
+    minBitrateKbps: 6000,
+    maxBitrateKbps: 9000,
+    audioBitrateKbps: 128,
+    gopSeconds: 2.0,
+  ),
   youtube1080p60(
     id: 'youtube_1080p60',
     label: 'YouTube 1080p60',
@@ -125,16 +138,19 @@ enum YouTubeLivePreset {
   });
 
   static YouTubeLivePreset fromId(String? id) {
-    if (id == null) return YouTubeLivePreset.youtube1080p30;
+    if (id == null) return YouTubeLivePreset.youtube1080pStudio6800;
     return YouTubeLivePreset.values.firstWhere(
       (p) => p.id == id,
-      orElse: () => YouTubeLivePreset.youtube1080p30,
+      orElse: () => YouTubeLivePreset.youtube1080pStudio6800,
     );
   }
 }
 
 /// Comprehensive streaming configuration compliant with YouTube Live ingestion standards.
 class StreamConfig {
+  static const String defaultYouTubeRtmpUrl = 'rtmp://a.rtmp.youtube.com/live2';
+  static const String defaultYouTubeStreamKey = 'ka5a-xpka-g4hr-z7ke-6x2u';
+
   static const String prefKeyServerUrl = 'stream_config_server_url';
   static const String prefKeyPreset = 'stream_config_preset';
   static const String prefKeyCredRef = 'stream_config_cred_ref';
@@ -169,16 +185,16 @@ class StreamConfig {
   final ScoreboardThemeStyle scoreboardStyle;
 
   const StreamConfig({
-    this.serverUrl = 'rtmps://a.rtmps.youtube.com/live2',
-    this.streamKey = '',
+    this.serverUrl = defaultYouTubeRtmpUrl,
+    this.streamKey = defaultYouTubeStreamKey,
     this.credentialReference = '',
-    this.preset = YouTubeLivePreset.youtube720p30,
-    this.width = 1280,
-    this.height = 720,
+    this.preset = YouTubeLivePreset.youtube1080pStudio6800,
+    this.width = 1920,
+    this.height = 1080,
     this.fps = 30,
-    this.videoBitrate = 2800000,
+    this.videoBitrate = 6800000,
     this.audioBitrate = 128000,
-    this.gopSeconds = 1.0,
+    this.gopSeconds = 2.0,
     this.audioSampleRate = 48000,
     this.audioChannels = 2,
     this.isAudioMuted = false,
@@ -190,8 +206,8 @@ class StreamConfig {
   /// Factory creating configuration directly from preset defaults
   factory StreamConfig.fromPreset(
     YouTubeLivePreset preset, {
-    String serverUrl = 'rtmps://a.rtmps.youtube.com/live2',
-    String streamKey = '',
+    String serverUrl = defaultYouTubeRtmpUrl,
+    String streamKey = defaultYouTubeStreamKey,
     String credentialReference = '',
     bool isAudioMuted = false,
     bool isLocalProgramRecordingEnabled = true,
@@ -301,8 +317,8 @@ class StreamConfig {
     if (width == 1920 && height == 1080) {
       if (fps == 60 && (videoBitrateKbps < 6000 || videoBitrateKbps > 9000)) {
         issues.add('Dla 1080p60 zalecany bitrate YouTube to 6000–9000 kbps (aktualnie $videoBitrateKbps kbps)');
-      } else if (fps == 30 && (videoBitrateKbps < 3000 || videoBitrateKbps > 6000)) {
-        issues.add('Dla 1080p30 zalecany bitrate YouTube to 3000–6000 kbps (aktualnie $videoBitrateKbps kbps)');
+      } else if (fps == 30 && (videoBitrateKbps < 3000 || videoBitrateKbps > 7500)) {
+        issues.add('Dla 1080p30 zalecany bitrate YouTube to 3000–7500 kbps (aktualnie $videoBitrateKbps kbps)');
       }
     } else if (width == 1280 && height == 720) {
       if (fps == 60 && (videoBitrateKbps < 3500 || videoBitrateKbps > 4500)) {
@@ -356,14 +372,14 @@ class StreamConfig {
     }
 
     return StreamConfig(
-      serverUrl: (map['serverUrl'] as String?) ?? 'rtmps://a.rtmps.youtube.com/live2',
+      serverUrl: (map['serverUrl'] as String?) ?? defaultYouTubeRtmpUrl,
       streamKey: (map['streamKey'] as String?) ?? '',
       credentialReference: (map['credentialReference'] as String?) ?? '',
       preset: YouTubeLivePreset.fromId(map['preset'] as String?),
       width: (map['width'] as num?)?.toInt() ?? 1920,
       height: (map['height'] as num?)?.toInt() ?? 1080,
       fps: (map['fps'] as num?)?.toInt() ?? 30,
-      videoBitrate: (map['videoBitrate'] as num?)?.toInt() ?? 4500000,
+      videoBitrate: (map['videoBitrate'] as num?)?.toInt() ?? 6800000,
       audioBitrate: (map['audioBitrate'] as num?)?.toInt() ?? 128000,
       gopSeconds: (map['gopSeconds'] as num?)?.toDouble() ?? 2.0,
       audioSampleRate: (map['audioSampleRate'] as num?)?.toInt() ?? 48000,
@@ -404,15 +420,41 @@ class StreamConfig {
   static Future<StreamConfig> loadFromPreferences() async {
     final prefs = await SharedPreferences.getInstance();
     final presetId = prefs.getString(prefKeyPreset);
-    final preset = YouTubeLivePreset.fromId(presetId);
+    final savedBitrate = prefs.getInt(prefKeyVideoBitrate);
+    final savedFps = prefs.getInt(prefKeyFps);
+    final isLegacyDefault = presetId == null ||
+        (presetId == 'youtube_1080p_6800' && savedFps == 60) ||
+        ((presetId == 'youtube_1080p30' || presetId == 'youtube_720p30') &&
+            (savedBitrate == null ||
+                savedBitrate == 4500000 ||
+                savedBitrate == 2800000 ||
+                savedBitrate == 2500000));
+    final preset = isLegacyDefault
+        ? YouTubeLivePreset.youtube1080pStudio6800
+        : YouTubeLivePreset.fromId(presetId);
 
-    final serverUrl = prefs.getString(prefKeyServerUrl) ?? 'rtmps://a.rtmps.youtube.com/live2';
+    var serverUrl = prefs.getString(prefKeyServerUrl) ?? defaultYouTubeRtmpUrl;
     final credRef = prefs.getString(prefKeyCredRef) ?? '';
-    final directKey = prefs.getString(prefKeyDirectStreamKey) ?? '';
-    final width = prefs.getInt(prefKeyWidth) ?? preset.width;
-    final height = prefs.getInt(prefKeyHeight) ?? preset.height;
-    final fps = prefs.getInt(prefKeyFps) ?? preset.fps;
-    final videoBitrate = prefs.getInt(prefKeyVideoBitrate) ?? (preset.videoBitrateKbps * 1000);
+    var directKey = prefs.getString(prefKeyDirectStreamKey) ?? '';
+    if (directKey.trim().isEmpty && credRef.trim().isEmpty) {
+      directKey = defaultYouTubeStreamKey;
+      if (serverUrl.trim().isEmpty ||
+          serverUrl.trim() == 'rtmps://a.rtmps.youtube.com/live2') {
+        serverUrl = defaultYouTubeRtmpUrl;
+      }
+    }
+    final width = isLegacyDefault
+        ? preset.width
+        : (prefs.getInt(prefKeyWidth) ?? preset.width);
+    final height = isLegacyDefault
+        ? preset.height
+        : (prefs.getInt(prefKeyHeight) ?? preset.height);
+    final fps = isLegacyDefault
+        ? preset.fps
+        : (savedFps ?? preset.fps);
+    final videoBitrate = isLegacyDefault
+        ? (preset.videoBitrateKbps * 1000)
+        : (savedBitrate ?? (preset.videoBitrateKbps * 1000));
     final audioBitrate = prefs.getInt(prefKeyAudioBitrate) ?? (preset.audioBitrateKbps * 1000);
     final gopSeconds = prefs.getDouble(prefKeyGopSeconds) ?? preset.gopSeconds;
     final audioSampleRate = prefs.getInt(prefKeyAudioSampleRate) ?? 48000;
@@ -492,7 +534,9 @@ class StreamConfig {
     if (dest.resolution.contains('1080') && dest.fps == 60) {
       preset = YouTubeLivePreset.youtube1080p60;
     } else if (dest.resolution.contains('1080') && dest.fps == 30) {
-      preset = YouTubeLivePreset.youtube1080p30;
+      preset = dest.bitrateKbps == 6800
+          ? YouTubeLivePreset.youtube1080pStudio6800
+          : YouTubeLivePreset.youtube1080p30;
     } else if (dest.resolution.contains('720') && dest.fps == 60) {
       preset = YouTubeLivePreset.youtube720p60;
     } else if (dest.resolution.contains('720') && dest.fps == 30) {
@@ -534,10 +578,10 @@ class StreamingDestination {
   const StreamingDestination({
     this.type = StreamingPlatformType.youtube,
     this.name = 'Główna Transmisja',
-    this.serverUrl = 'rtmps://a.rtmps.youtube.com/live2',
+    this.serverUrl = StreamConfig.defaultYouTubeRtmpUrl,
     this.credentialReference = '',
     this.isEnabled = true,
-    this.bitrateKbps = 4500,
+    this.bitrateKbps = 6800,
     this.fps = 30,
     this.resolution = '1080p',
     this.isLocalProgramRecordingEnabled = true,

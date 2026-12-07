@@ -266,86 +266,136 @@ class ModeSelectScreen extends StatelessWidget {
 
                 const SizedBox(height: 16),
 
-                // SZYBKIE WZNOWIENIE MECZU (QUICK RESUME / CRASH RECOVERY)
-                if (match.session.currentSetPointsA > 0 || match.session.currentSetPointsB > 0 || match.session.setsA > 0 || match.session.setsB > 0) ...[
-                  GlassCard(
-                    borderColor: AppTheme.amberAccent.withValues(alpha: 0.6),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        FittedBox(
-                          fit: BoxFit.scaleDown,
-                          child: Row(
-                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                            children: [
-                              const Row(
-                                mainAxisSize: MainAxisSize.min,
+                // SZYBKIE WZNOWIENIE MECZU / POWRÓT DO AKTYWNEGO TRYBU DUAL
+                if ((!p2p.isSinglePhoneMode &&
+                        p2p.connectionState == CameraConnectionState.connected) ||
+                    match.session.currentSetPointsA > 0 ||
+                    match.session.currentSetPointsB > 0 ||
+                    match.session.setsA > 0 ||
+                    match.session.setsB > 0) ...[
+                  Builder(
+                    builder: (context) {
+                      final isDualConnected =
+                          !p2p.isSinglePhoneMode &&
+                          p2p.connectionState == CameraConnectionState.connected;
+                      final badgeColor = isDualConnected
+                          ? AppTheme.greenLive
+                          : AppTheme.amberAccent;
+                      return GlassCard(
+                        borderColor: badgeColor.withValues(alpha: 0.7),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            FittedBox(
+                              fit: BoxFit.scaleDown,
+                              child: Row(
+                                mainAxisAlignment: MainAxisAlignment.spaceBetween,
                                 children: [
-                                  PulseDot(color: AppTheme.amberAccent, size: 8),
-                                  SizedBox(width: 8),
+                                  Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      PulseDot(color: badgeColor, size: 8),
+                                      const SizedBox(width: 8),
+                                      Text(
+                                        isDualConnected
+                                            ? 'TRYB DUAL POŁĄCZONY (${p2p.remoteDeviceName.toUpperCase()})'
+                                            : 'MECZ W TOKU (WZNOWIENIE)',
+                                        style: TextStyle(
+                                          fontSize: 10,
+                                          fontWeight: FontWeight.w900,
+                                          letterSpacing: 0.8,
+                                          color: badgeColor,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                  const SizedBox(width: 12),
                                   Text(
-                                    'MECZ W TOKU (WZNOWIENIE)',
-                                    style: TextStyle(
+                                    'PIN: ${match.session.pairingCode}',
+                                    style: const TextStyle(
                                       fontSize: 10,
-                                      fontWeight: FontWeight.w900,
-                                      letterSpacing: 0.8,
-                                      color: AppTheme.amberAccent,
+                                      fontWeight: FontWeight.bold,
+                                      color: Colors.white60,
                                     ),
                                   ),
                                 ],
                               ),
-                              const SizedBox(width: 12),
-                              Text(
-                                'PIN: ${match.session.pairingCode}',
-                                style: const TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: Colors.white60),
-                              ),
-                            ],
-                          ),
-                        ),
-                        const SizedBox(height: 10),
-                        Row(
-                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                          children: [
-                            Expanded(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Text(
-                                    '${match.session.teamA} vs ${match.session.teamB}',
-                                    style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w900, color: Colors.white),
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                  ),
-                                  const SizedBox(height: 2),
-                                  Text(
-                                    'Set ${match.session.currentSetNumber} • Wynik: ${match.session.currentSetPointsA}:${match.session.currentSetPointsB} (Sety: ${match.session.setsA}-${match.session.setsB})',
-                                    style: const TextStyle(fontSize: 11, color: AppTheme.textSecondary),
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                  ),
-                                ],
-                              ),
                             ),
-                            const SizedBox(width: 8),
-                            ElevatedButton(
-                              onPressed: () {
-                                if (p2p.currentRole == DeviceRole.none) {
-                                  p2p.selectRole(DeviceRole.singlePhoneAllInOne);
-                                }
-                                context.push(AppRouter.scorerRoute);
-                              },
-                              style: ElevatedButton.styleFrom(
-                                backgroundColor: AppTheme.amberAccent,
-                                foregroundColor: Colors.black,
-                                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-                                minimumSize: const Size(80, 36),
-                              ),
-                              child: const Text('WZNOWIJ', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w900)),
+                            const SizedBox(height: 10),
+                            Row(
+                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                              children: [
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    children: [
+                                      Text(
+                                        '${match.session.teamA} vs ${match.session.teamB}',
+                                        style: const TextStyle(
+                                          fontSize: 14,
+                                          fontWeight: FontWeight.w900,
+                                          color: Colors.white,
+                                        ),
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                      ),
+                                      const SizedBox(height: 2),
+                                      Text(
+                                        'Set ${match.session.currentSetNumber} • Wynik: ${match.session.currentSetPointsA}:${match.session.currentSetPointsB} (Sety: ${match.session.setsA}-${match.session.setsB})',
+                                        style: const TextStyle(
+                                          fontSize: 11,
+                                          color: AppTheme.textSecondary,
+                                        ),
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                                const SizedBox(width: 8),
+                                ConstrainedBox(
+                                  constraints: const BoxConstraints(maxWidth: 185),
+                                  child: ElevatedButton(
+                                    onPressed: () {
+                                      if (p2p.currentRole == DeviceRole.none) {
+                                        p2p.selectRole(
+                                          DeviceRole.singlePhoneAllInOne,
+                                        );
+                                      }
+                                      if (p2p.currentRole ==
+                                          DeviceRole.cameraPhoneA) {
+                                        context.push(AppRouter.cameraRoute);
+                                      } else {
+                                        context.push(AppRouter.scorerRoute);
+                                      }
+                                    },
+                                    style: ElevatedButton.styleFrom(
+                                      backgroundColor: badgeColor,
+                                      foregroundColor: Colors.black,
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 12,
+                                        vertical: 8,
+                                      ),
+                                      minimumSize: const Size(80, 36),
+                                    ),
+                                    child: Text(
+                                      isDualConnected
+                                          ? 'WRÓĆ DO KOKPITU (TRYB DUAL POŁĄCZONY)'
+                                          : 'WZNOWIJ',
+                                      textAlign: TextAlign.center,
+                                      style: const TextStyle(
+                                        fontSize: 10.5,
+                                        fontWeight: FontWeight.w900,
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ],
                             ),
                           ],
                         ),
-                      ],
-                    ),
+                      );
+                    },
                   ),
                   const SizedBox(height: 18),
                 ],

@@ -31,6 +31,10 @@ abstract class IStreamingService {
     List<ScoreTimelineEntry>? timeline,
     MatchSession? matchSession,
     bool? isPortrait,
+    String? matchClock,
+    bool useShortNames = false,
+    bool isOverlayVisible = true,
+    double scale = 1.0,
   });
 
   Future<void> stopLiveStream();
@@ -143,6 +147,10 @@ class StreamingService implements IStreamingService {
     List<ScoreTimelineEntry>? timeline,
     MatchSession? matchSession,
     bool? isPortrait,
+    String? matchClock,
+    bool useShortNames = false,
+    bool isOverlayVisible = true,
+    double scale = 1.0,
   }) async {
     _activeConfig = config;
     _setState(StreamingState.preparing);
@@ -168,12 +176,21 @@ class StreamingService implements IStreamingService {
 
     _setState(StreamingState.connecting);
 
+    final effectiveClock = (matchClock != null && matchClock.isNotEmpty)
+        ? matchClock
+        : (_lastMatchClock.isNotEmpty ? _lastMatchClock : '00:00');
+    _lastMatchClock = effectiveClock;
+
     // Bezpośrednie uruchomienie sprzętowego potoku RootEncoder (MediaCodec + OpenGL ES)
     final initialState = matchSession != null
         ? VolleyballScoreboardState.fromMatchSession(
             matchSession,
             anchorPosition: config.anchorPosition,
+            matchClock: effectiveClock,
+            useShortNames: useShortNames,
             style: config.scoreboardStyle,
+            isOverlayVisible: isOverlayVisible,
+            scale: scale,
           )
         : VolleyballScoreboardState(
             teamA: 'TEAM A',
@@ -184,7 +201,11 @@ class StreamingService implements IStreamingService {
             setsA: 0,
             setsB: 0,
             anchorPosition: config.anchorPosition,
+            matchClock: effectiveClock,
+            useShortNames: useShortNames,
             style: config.scoreboardStyle,
+            isOverlayVisible: isOverlayVisible,
+            scale: scale,
           );
 
     await _nativeBridge.setScoreboardPosition(config.anchorPosition.name);

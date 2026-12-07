@@ -375,6 +375,9 @@ class ScoreUpdatePayload {
   final int timeoutsA;
   final int timeoutsB;
   final bool isMatchFinished;
+  final int? matchElapsedSeconds;
+  final bool? isMatchTimerRunning;
+  final String? matchClock;
 
   const ScoreUpdatePayload({
     required this.pointsA,
@@ -390,6 +393,9 @@ class ScoreUpdatePayload {
     this.timeoutsA = 0,
     this.timeoutsB = 0,
     this.isMatchFinished = false,
+    this.matchElapsedSeconds,
+    this.isMatchTimerRunning,
+    this.matchClock,
   });
 
   Map<String, dynamic> toMap() {
@@ -407,6 +413,9 @@ class ScoreUpdatePayload {
       'timeoutsA': timeoutsA,
       'timeoutsB': timeoutsB,
       'isMatchFinished': isMatchFinished,
+      if (matchElapsedSeconds != null) 'matchElapsedSeconds': matchElapsedSeconds,
+      if (isMatchTimerRunning != null) 'isMatchTimerRunning': isMatchTimerRunning,
+      if (matchClock != null) 'matchClock': matchClock,
     };
   }
 
@@ -425,6 +434,9 @@ class ScoreUpdatePayload {
       timeoutsA: map['timeoutsA'] as int? ?? 0,
       timeoutsB: map['timeoutsB'] as int? ?? 0,
       isMatchFinished: map['isMatchFinished'] as bool? ?? false,
+      matchElapsedSeconds: (map['matchElapsedSeconds'] as num?)?.toInt(),
+      isMatchTimerRunning: map['isMatchTimerRunning'] as bool?,
+      matchClock: map['matchClock'] as String?,
     );
   }
 }
@@ -437,6 +449,7 @@ class CameraControlPayload {
   final double? exposureCompensation;
   final String? resolution; // '1080p' | '720p' | '4k'
   final int? fps; // 30 | 60
+  final bool? isAudioMuted;
 
   const CameraControlPayload({
     this.zoomLevel,
@@ -445,6 +458,7 @@ class CameraControlPayload {
     this.exposureCompensation,
     this.resolution,
     this.fps,
+    this.isAudioMuted,
   });
 
   Map<String, dynamic> toMap() {
@@ -456,6 +470,7 @@ class CameraControlPayload {
         'exposureCompensation': exposureCompensation,
       if (resolution != null) 'resolution': resolution,
       if (fps != null) 'fps': fps,
+      if (isAudioMuted != null) 'isAudioMuted': isAudioMuted,
     };
   }
 
@@ -467,6 +482,7 @@ class CameraControlPayload {
       exposureCompensation: (map['exposureCompensation'] as num?)?.toDouble(),
       resolution: map['resolution'] as String?,
       fps: map['fps'] as int?,
+      isAudioMuted: map['isAudioMuted'] as bool?,
     );
   }
 }
@@ -481,6 +497,16 @@ class PhoneAStatusSyncPayload {
   final bool isOverlayVisible;
   final String? errorMessage;
   final int batteryLevel;
+  final String streamingState;
+  final String? serverUrl;
+  final String? presetId;
+  final int? streamWidth;
+  final int? streamHeight;
+  final bool? isAudioMuted;
+  final bool? isLocalProgramRecordingEnabled;
+  final bool hasStreamKey;
+  final String? maskedStreamKey;
+  final String? streamKey;
 
   const PhoneAStatusSyncPayload({
     required this.isRecording,
@@ -491,6 +517,16 @@ class PhoneAStatusSyncPayload {
     this.isOverlayVisible = true,
     this.errorMessage,
     this.batteryLevel = 85,
+    this.streamingState = 'idle',
+    this.serverUrl,
+    this.presetId,
+    this.streamWidth,
+    this.streamHeight,
+    this.isAudioMuted,
+    this.isLocalProgramRecordingEnabled,
+    this.hasStreamKey = false,
+    this.maskedStreamKey,
+    this.streamKey,
   });
 
   Map<String, dynamic> toMap() => {
@@ -502,6 +538,17 @@ class PhoneAStatusSyncPayload {
     'isOverlayVisible': isOverlayVisible,
     if (errorMessage != null) 'errorMessage': errorMessage,
     'batteryLevel': batteryLevel,
+    'streamingState': streamingState,
+    if (serverUrl != null) 'serverUrl': serverUrl,
+    if (presetId != null) 'presetId': presetId,
+    if (streamWidth != null) 'streamWidth': streamWidth,
+    if (streamHeight != null) 'streamHeight': streamHeight,
+    if (isAudioMuted != null) 'isAudioMuted': isAudioMuted,
+    if (isLocalProgramRecordingEnabled != null)
+      'isLocalProgramRecordingEnabled': isLocalProgramRecordingEnabled,
+    'hasStreamKey': hasStreamKey,
+    if (maskedStreamKey != null) 'maskedStreamKey': maskedStreamKey,
+    if (streamKey != null) 'streamKey': streamKey,
   };
 
   factory PhoneAStatusSyncPayload.fromMap(Map<String, dynamic> map) {
@@ -514,6 +561,17 @@ class PhoneAStatusSyncPayload {
       isOverlayVisible: map['isOverlayVisible'] as bool? ?? true,
       errorMessage: map['errorMessage'] as String?,
       batteryLevel: (map['batteryLevel'] as num?)?.toInt() ?? 85,
+      streamingState: map['streamingState'] as String? ?? 'idle',
+      serverUrl: map['serverUrl'] as String?,
+      presetId: map['presetId'] as String?,
+      streamWidth: (map['streamWidth'] as num?)?.toInt(),
+      streamHeight: (map['streamHeight'] as num?)?.toInt(),
+      isAudioMuted: map['isAudioMuted'] as bool?,
+      isLocalProgramRecordingEnabled:
+          map['isLocalProgramRecordingEnabled'] as bool?,
+      hasStreamKey: map['hasStreamKey'] as bool? ?? false,
+      maskedStreamKey: map['maskedStreamKey'] as String?,
+      streamKey: map['streamKey'] as String?,
     );
   }
 }

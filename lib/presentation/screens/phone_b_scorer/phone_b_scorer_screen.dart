@@ -1,12 +1,16 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:go_router/go_router.dart';
 import 'package:provider/provider.dart';
 import 'package:volleylive/core/router/app_router.dart';
+import 'package:volleylive/core/services/power_guard_service.dart';
 import 'package:volleylive/core/services/wakelock_service.dart';
 import 'package:volleylive/core/theme/app_theme.dart';
+import 'package:volleylive/core/utils/camera_frame_converter.dart';
+import 'package:volleylive/data/models/p2p_message.dart';
 import 'package:volleylive/domain/models/connection_state.dart';
 import 'package:volleylive/domain/models/match_session.dart';
 import 'package:volleylive/domain/models/recording_result.dart';
@@ -23,9 +27,10 @@ import 'package:volleylive/presentation/screens/settings/storage_folder_picker_m
 import 'package:volleylive/presentation/screens/settings/stream_settings_modal.dart';
 import 'package:volleylive/presentation/screens/settings/video_settings_modal.dart';
 import 'package:volleylive/presentation/widgets/adaptive_camera_preview.dart';
+import 'package:volleylive/presentation/widgets/match_timer_pill.dart';
 import 'package:volleylive/presentation/widgets/recording_summary_dialog.dart';
 import 'package:volleylive/presentation/widgets/recovery_banner.dart';
-import 'package:volleylive/presentation/widgets/sports_ui_components.dart';
+import 'package:volleylive/presentation/widgets/scorer_unified_controls.dart';
 import 'package:volleylive/presentation/widgets/scoreboard_overlay.dart';
 import 'package:volleylive/presentation/widgets/tactile_score_pad.dart';
 
@@ -37,7 +42,7 @@ class PhoneBScorerScreen extends StatefulWidget {
 }
 
 class _PhoneBScorerScreenState extends State<PhoneBScorerScreen>
-    with SingleTickerProviderStateMixin {
+    with SingleTickerProviderStateMixin, WidgetsBindingObserver {
   int _selectedNavIndex = 0;
   AnimationController? _unlockHoldController;
   bool _showLocalCameraPreview = true;
@@ -48,6 +53,10 @@ class _PhoneBScorerScreenState extends State<PhoneBScorerScreen>
   StreamingState _previousStreamingState = StreamingState.idle;
   bool? _lastKeepAwakeState;
   bool? _lastOrientationIsPortrait;
+  PhoneAStatusSyncPayload? _lastHandledPhoneAStatus;
+  String? _lastDisplayedPhoneAError;
+  bool _isBatteryOptIgnored = true;
+  bool _dismissedBatteryBanner = false;
   final GlobalKey _broadcastStreamSurfaceKey = GlobalKey(
     debugLabel: 'broadcast_stream_surface_key',
   );
@@ -326,7 +335,7 @@ class _PhoneBScorerScreenState extends State<PhoneBScorerScreen>
     }
   }
 
-  /// Informacyjny BottomSheet ze szczegółami aktywnego trybu i możliwością bezpiecznej zmiany
+  /// Informacyjny BottomSheet / Centrum Sterowania Trybem (Solo vs Dual)
   void _showModeDetailsModal(
     BuildContext context,
     bool isSingleMode,
@@ -334,199 +343,316 @@ class _PhoneBScorerScreenState extends State<PhoneBScorerScreen>
     StreamerProvider streamer,
     CameraProvider camera,
   ) {
+    final isConnected = p2p.connectionState == CameraConnectionState.connected;
+    final remoteStreamLabel = p2p.isRemoteStreamLive
+        ? 'AKTYWNY LIVE'
+        : (p2p.isRemoteStreamConnecting ? 'ŁĄCZENIE...' : 'GOTOWY');
+    final remoteStreamColor = p2p.isRemoteStreamLive
+        ? AppTheme.redLive
+        : (p2p.isRemoteStreamConnecting
+              ? AppTheme.amberAccent
+              : AppTheme.greenLive);
+
     showModalBottomSheet(
       context: context,
       backgroundColor: const Color(0xFF101726),
+      isScrollControlled: true,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
         side: BorderSide(color: Colors.white12),
       ),
-      builder: (ctx) => Padding(
-        padding: const EdgeInsets.all(20),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                Row(
-                  children: [
-                    Container(
-                      width: 10,
-                      height: 10,
-                      decoration: BoxDecoration(
-                        color: isSingleMode
-                            ? AppTheme.cyanAccent
-                            : (p2p.connectionState ==
-                                      CameraConnectionState.connected
-                                  ? AppTheme.greenLive
-                                  : Colors.redAccent),
-                        shape: BoxShape.circle,
-                      ),
+      builder: (ctx) => SafeArea(
+        top: false,
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.all(20),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Expanded(
+                    child: Row(
+                      children: [
+                        Container(
+                          width: 10,
+                          height: 10,
+                          decoration: BoxDecoration(
+                            color: isSingleMode
+                                ? AppTheme.cyanAccent
+                                : (isConnected
+                                      ? AppTheme.greenLive
+                                      : Colors.redAccent),
+                            shape: BoxShape.circle,
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            isSingleMode
+                                ? 'TRYB SOLO (1 SMARTFON)'
+                                : 'CENTRUM TRYBU DUAL (PHONE A)',
+                            style: const TextStyle(
+                              color: Colors.white,
+                              fontWeight: FontWeight.w900,
+                              fontSize: 15,
+                            ),
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                      ],
                     ),
-                    const SizedBox(width: 8),
+                  ),
+                  IconButton(
+                    onPressed: () => Navigator.of(ctx).pop(),
+                    icon: const Icon(
+                      Icons.close,
+                      color: Colors.white70,
+                      size: 20,
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 12),
+              Container(
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(
+                  color: const Color(0xFF162133),
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(color: Colors.white10),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
                     Text(
                       isSingleMode
-                          ? 'TRYB SOLO (1 SMARTFON)'
-                          : 'TRYB DUAL (2 SMARTFONY)',
+                          ? 'Wszystko w jednym: ten telefon nagrywa / transmituje przez kamerę wbudowaną oraz steruje tablicą wyników.'
+                          : 'Podział ról: ten telefon to Panel Sędziego (Phone B), a obraz i strumień Live realizowane są przez kamerę Phone A (${p2p.remoteDeviceName}).',
                       style: const TextStyle(
-                        color: Colors.white,
-                        fontWeight: FontWeight.w900,
-                        fontSize: 16,
+                        color: Colors.white70,
+                        fontSize: 12,
+                        height: 1.3,
                       ),
                     ),
+                    const SizedBox(height: 10),
+                    const Divider(color: Colors.white12, height: 1),
+                    const SizedBox(height: 10),
+                    if (isSingleMode) ...[
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          const Text(
+                            'Kamera lokalna:',
+                            style: TextStyle(color: Colors.white60, fontSize: 12),
+                          ),
+                          Text(
+                            '${camera.settings.resolution.label} • ${camera.settings.fps.label}',
+                            style: const TextStyle(
+                              color: AppTheme.cyanAccent,
+                              fontWeight: FontWeight.bold,
+                              fontSize: 12,
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 4),
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          const Text(
+                            'Enkoder sprzętowy:',
+                            style: TextStyle(color: Colors.white60, fontSize: 12),
+                          ),
+                          Text(
+                            NativeStreamBurnerBridge().isStreaming ||
+                                    NativeStreamBurnerBridge().isRecording
+                                ? 'AKTYWNY (RootEncoder)'
+                                : 'GOTOWY',
+                            style: const TextStyle(
+                              color: AppTheme.greenLive,
+                              fontWeight: FontWeight.bold,
+                              fontSize: 12,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ] else ...[
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          const Text(
+                            'Stan połączenia z Phone A:',
+                            style: TextStyle(color: Colors.white60, fontSize: 12),
+                          ),
+                          Text(
+                            isConnected
+                                ? 'POŁĄCZONO (${p2p.healthMetrics.latencyMs} ms)'
+                                : 'ROZŁĄCZONO',
+                            style: TextStyle(
+                              color: isConnected
+                                  ? AppTheme.greenLive
+                                  : Colors.redAccent,
+                              fontWeight: FontWeight.bold,
+                              fontSize: 12,
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 4),
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          const Text(
+                            'Adres nadajnika Phone A:',
+                            style: TextStyle(color: Colors.white60, fontSize: 12),
+                          ),
+                          Text(
+                            p2p.hostAddress.isNotEmpty
+                                ? p2p.hostAddress
+                                : 'Brak',
+                            style: const TextStyle(
+                              color: Colors.white,
+                              fontSize: 12,
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 4),
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          const Text(
+                            'Status transmisji Live (Phone A):',
+                            style: TextStyle(color: Colors.white60, fontSize: 12),
+                          ),
+                          Text(
+                            remoteStreamLabel,
+                            style: TextStyle(
+                              color: remoteStreamColor,
+                              fontWeight: FontWeight.bold,
+                              fontSize: 12,
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 4),
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          const Text(
+                            'Aktywny profil RTMP:',
+                            style: TextStyle(color: Colors.white60, fontSize: 12),
+                          ),
+                          Flexible(
+                            child: Text(
+                              '${streamer.config.preset.label} • ${streamer.config.resolution}',
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                color: AppTheme.amberAccent,
+                                fontWeight: FontWeight.bold,
+                                fontSize: 11.5,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ],
                   ],
                 ),
-                IconButton(
-                  onPressed: () => Navigator.of(ctx).pop(),
-                  icon: const Icon(
-                    Icons.close,
-                    color: Colors.white70,
-                    size: 20,
+              ),
+              const SizedBox(height: 16),
+              if (isSingleMode)
+                SizedBox(
+                  width: double.infinity,
+                  child: ElevatedButton.icon(
+                    onPressed: () {
+                      Navigator.of(ctx).pop();
+                      _showModeSwitchConfirmationDialog(toSolo: false);
+                    },
+                    icon: const Icon(Icons.phonelink, size: 18),
+                    label: const Text(
+                      'PRZEŁĄCZ NA TRYB DWÓCH TELEFONÓW (DUAL)',
+                    ),
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: AppTheme.greenLive,
+                      foregroundColor: Colors.black,
+                      padding: const EdgeInsets.symmetric(vertical: 12),
+                      textStyle: const TextStyle(
+                        fontWeight: FontWeight.w900,
+                        fontSize: 13,
+                      ),
+                    ),
+                  ),
+                )
+              else ...[
+                SizedBox(
+                  width: double.infinity,
+                  child: ElevatedButton.icon(
+                    onPressed: () {
+                      Navigator.of(ctx).pop();
+                      unawaited(_openStreamSettings(context));
+                    },
+                    icon: const Icon(Icons.stream, size: 18),
+                    label: const Text('KONFIGURACJA TRANSMISJI RTMP / YOUTUBE'),
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: AppTheme.amberAccent,
+                      foregroundColor: Colors.black,
+                      padding: const EdgeInsets.symmetric(vertical: 12),
+                      textStyle: const TextStyle(
+                        fontWeight: FontWeight.w900,
+                        fontSize: 12.5,
+                      ),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 10),
+                SizedBox(
+                  width: double.infinity,
+                  child: ElevatedButton.icon(
+                    onPressed: () {
+                      Navigator.of(ctx).pop();
+                      _openCameraConnectionModal(context);
+                    },
+                    icon: const Icon(Icons.settings_remote, size: 18),
+                    label: const Text('POŁĄCZENIE Z KAMERĄ PHONE A (IP / PAROWANIE)'),
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: AppTheme.cyanAccent,
+                      foregroundColor: Colors.black,
+                      padding: const EdgeInsets.symmetric(vertical: 12),
+                      textStyle: const TextStyle(
+                        fontWeight: FontWeight.w900,
+                        fontSize: 12,
+                      ),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 14),
+                const Divider(color: Colors.white12, height: 1),
+                const SizedBox(height: 12),
+                SizedBox(
+                  width: double.infinity,
+                  child: OutlinedButton.icon(
+                    onPressed: () {
+                      Navigator.of(ctx).pop();
+                      _showModeSwitchConfirmationDialog(toSolo: true);
+                    },
+                    icon: const Icon(Icons.phone_android, size: 16),
+                    label: const Text('Przełącz awaryjnie na Tryb Solo (kamera lokalna)'),
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: Colors.white70,
+                      side: const BorderSide(color: Colors.white24),
+                      padding: const EdgeInsets.symmetric(vertical: 10),
+                      textStyle: const TextStyle(
+                        fontWeight: FontWeight.bold,
+                        fontSize: 11.5,
+                      ),
+                    ),
                   ),
                 ),
               ],
-            ),
-            const SizedBox(height: 12),
-            Container(
-              padding: const EdgeInsets.all(12),
-              decoration: BoxDecoration(
-                color: const Color(0xFF162133),
-                borderRadius: BorderRadius.circular(12),
-                border: Border.all(color: Colors.white10),
-              ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    isSingleMode
-                        ? 'Wszystko w jednym: ten telefon nagrywa / transmituje przez kamerę wbudowaną oraz steruje tablicą wyników.'
-                        : 'Podział ról: ten telefon to Panel Sędziego (Phone B), a obraz pobierany jest bezprzewodowo z Phone A na statywie.',
-                    style: const TextStyle(
-                      color: Colors.white70,
-                      fontSize: 12,
-                      height: 1.3,
-                    ),
-                  ),
-                  const SizedBox(height: 10),
-                  const Divider(color: Colors.white12, height: 1),
-                  const SizedBox(height: 10),
-                  if (isSingleMode) ...[
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                      children: [
-                        const Text(
-                          'Kamera lokalna:',
-                          style: TextStyle(color: Colors.white60, fontSize: 12),
-                        ),
-                        Text(
-                          '${camera.settings.resolution.label} • ${camera.settings.fps.label}',
-                          style: const TextStyle(
-                            color: AppTheme.cyanAccent,
-                            fontWeight: FontWeight.bold,
-                            fontSize: 12,
-                          ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 4),
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                      children: [
-                        const Text(
-                          'Enkoder sprzętowy:',
-                          style: TextStyle(color: Colors.white60, fontSize: 12),
-                        ),
-                        Text(
-                          NativeStreamBurnerBridge().isStreaming ||
-                                  NativeStreamBurnerBridge().isRecording
-                              ? 'AKTYWNY (RootEncoder)'
-                              : 'GOTOWY',
-                          style: const TextStyle(
-                            color: AppTheme.greenLive,
-                            fontWeight: FontWeight.bold,
-                            fontSize: 12,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ] else ...[
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                      children: [
-                        const Text(
-                          'Stan połączenia z Phone A:',
-                          style: TextStyle(color: Colors.white60, fontSize: 12),
-                        ),
-                        Text(
-                          p2p.connectionState == CameraConnectionState.connected
-                              ? 'POŁĄCZONO (${p2p.healthMetrics.latencyMs} ms)'
-                              : 'ROZŁĄCZONO',
-                          style: TextStyle(
-                            color:
-                                p2p.connectionState ==
-                                    CameraConnectionState.connected
-                                ? AppTheme.greenLive
-                                : Colors.redAccent,
-                            fontWeight: FontWeight.bold,
-                            fontSize: 12,
-                          ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 4),
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                      children: [
-                        const Text(
-                          'Adres nadajnika Phone A:',
-                          style: TextStyle(color: Colors.white60, fontSize: 12),
-                        ),
-                        Text(
-                          p2p.hostAddress.isNotEmpty ? p2p.hostAddress : 'Brak',
-                          style: const TextStyle(
-                            color: Colors.white,
-                            fontSize: 12,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ],
-                ],
-              ),
-            ),
-            const SizedBox(height: 16),
-            SizedBox(
-              width: double.infinity,
-              child: ElevatedButton.icon(
-                onPressed: () {
-                  Navigator.of(ctx).pop();
-                  _showModeSwitchConfirmationDialog(toSolo: !isSingleMode);
-                },
-                icon: Icon(
-                  isSingleMode ? Icons.phonelink : Icons.phone_android,
-                  size: 18,
-                ),
-                label: Text(
-                  isSingleMode
-                      ? 'PRZEŁĄCZ NA TRYB DWÓCH TELEFONÓW (DUAL)'
-                      : 'PRZEŁĄCZ NA TRYB JEDNEGO TELEFONU (SOLO)',
-                ),
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: isSingleMode
-                      ? AppTheme.greenLive
-                      : AppTheme.cyanAccent,
-                  foregroundColor: Colors.black,
-                  padding: const EdgeInsets.symmetric(vertical: 12),
-                  textStyle: const TextStyle(
-                    fontWeight: FontWeight.w900,
-                    fontSize: 13,
-                  ),
-                ),
-              ),
-            ),
-          ],
+            ],
+          ),
         ),
       ),
     );
@@ -606,7 +732,8 @@ class _PhoneBScorerScreenState extends State<PhoneBScorerScreen>
 
     // TRYB DUO (MASTER -> SLAVE): Zdalne sterowanie strumieniem RTMP na Phone A
     if (!p2p.isSinglePhoneMode) {
-      final isRemoteLive = p2p.phoneAStatus?.isStreaming ?? false;
+      final isRemoteLive =
+          p2p.isRemoteStreamLive || p2p.isRemoteStreamConnecting;
       if (isRemoteLive) {
         await p2p.sendCommandStream(action: 'stop');
         if (context.mounted) {
@@ -623,10 +750,16 @@ class _PhoneBScorerScreenState extends State<PhoneBScorerScreen>
 
       final config = streamer.config;
       final streamKey = await config.resolveEffectiveStreamKey();
+      final phoneAHasKey = p2p.phoneAStatus?.hasStreamKey == true;
+      final effectiveStreamKey = streamKey.isNotEmpty
+          ? streamKey
+          : (p2p.phoneAStatus?.streamKey?.trim() ?? '');
       if (config.serverUrl.trim().isEmpty ||
-          (config.requiresStreamKey && streamKey.isEmpty)) {
+          (config.requiresStreamKey &&
+              effectiveStreamKey.isEmpty &&
+              !phoneAHasKey)) {
         if (context.mounted) {
-          _openStreamSettings(context);
+          unawaited(_openStreamSettings(context));
         }
         return;
       }
@@ -641,7 +774,9 @@ class _PhoneBScorerScreenState extends State<PhoneBScorerScreen>
         return;
       }
 
-      final configWithResolvedKey = config.copyWith(streamKey: streamKey);
+      final configWithResolvedKey = config.copyWith(
+        streamKey: effectiveStreamKey,
+      );
       await p2p.sendUpdateOverlayConfig(
         streamer.buildOverlayBurnInState(match.session),
         useThreeLetterAcronyms: streamer.useThreeLetterAcronyms,
@@ -1023,10 +1158,12 @@ class _PhoneBScorerScreenState extends State<PhoneBScorerScreen>
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _unlockHoldController = AnimationController(
       vsync: this,
       duration: const Duration(milliseconds: 1500),
     );
+    unawaited(_refreshBatteryOptimizationStatus());
 
     WidgetsBinding.instance.addPostFrameCallback((_) {
       final p2p = context.read<P2PConnectionProvider>();
@@ -1043,6 +1180,8 @@ class _PhoneBScorerScreenState extends State<PhoneBScorerScreen>
         match.scoreEventsStream,
         currentSession: match.session,
         sessionStream: match.sessionStream,
+        matchClockStream: match.matchClockStream,
+        initialMatchClock: match.formattedMatchDuration,
       );
       unawaited(streamer.ensurePreviewTextureId());
 
@@ -1066,8 +1205,48 @@ class _PhoneBScorerScreenState extends State<PhoneBScorerScreen>
     }
   }
 
+  Future<void> _refreshBatteryOptimizationStatus() async {
+    if (Platform.environment.containsKey('FLUTTER_TEST')) return;
+    final ignored = await PowerGuardService.isIgnoringBatteryOptimizations();
+    if (mounted && ignored != _isBatteryOptIgnored) {
+      setState(() {
+        _isBatteryOptIgnored = ignored;
+      });
+    }
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (!mounted) return;
+    if (state == AppLifecycleState.resumed) {
+      WakelockService.setEnabled(_lastKeepAwakeState ?? true);
+      unawaited(_refreshBatteryOptimizationStatus());
+    } else if (state == AppLifecycleState.paused ||
+        state == AppLifecycleState.inactive) {
+      final p2p = context.read<P2PConnectionProvider>();
+      final streamer = context.read<StreamerProvider>();
+      final camera = context.read<CameraProvider>();
+      final hasActiveSession =
+          !p2p.isSinglePhoneMode ||
+          camera.isRecording ||
+          streamer.streamingState == StreamingState.live ||
+          streamer.programRecState == RecordingState.recording;
+      if (hasActiveSession) {
+        unawaited(
+          PowerGuardService.startBroadcastGuard(
+            withCameraMic: p2p.isSinglePhoneMode &&
+                (camera.isRecording || streamer.streamingState == StreamingState.live),
+            title: 'VolleyLive — Kontroler meczu',
+            subtitle: 'Podtrzymywanie łączności P2P i sesji transmisji',
+          ),
+        );
+      }
+    }
+  }
+
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _scoreBroadcastDebounce?.cancel();
     _streamerRef?.removeListener(_onStreamerStateChanged);
     _streamerRef = null;
@@ -1085,6 +1264,25 @@ class _PhoneBScorerScreenState extends State<PhoneBScorerScreen>
     final streamer = context.watch<StreamerProvider>();
     final camera = context.watch<CameraProvider>();
     final p2p = context.watch<P2PConnectionProvider>();
+    final remoteStatus = p2p.phoneAStatus;
+    if (!p2p.isSinglePhoneMode &&
+        remoteStatus != null &&
+        !identical(remoteStatus, _lastHandledPhoneAStatus)) {
+      _lastHandledPhoneAStatus = remoteStatus;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        streamer.syncFromPhoneAStatus(remoteStatus);
+        final remoteErr = remoteStatus.errorMessage?.trim();
+        if (remoteErr != null &&
+            remoteErr.isNotEmpty &&
+            remoteErr != _lastDisplayedPhoneAError) {
+          _lastDisplayedPhoneAError = remoteErr;
+          _showRecordingErrorNotice(context, remoteErr);
+        } else if (remoteErr == null || remoteErr.isEmpty) {
+          _lastDisplayedPhoneAError = null;
+        }
+      });
+    }
     _evaluateStreamTimeout(p2p);
     final isOutdoor = match.isOutdoorModeEnabled;
     final isPortrait =
@@ -1100,11 +1298,17 @@ class _PhoneBScorerScreenState extends State<PhoneBScorerScreen>
       }
     }
 
-    // Phone B: blokada wygaszania ekranu podczas trwania meczu i nagrywania/streamingu
+    // Phone B: blokada wygaszania ekranu podczas trwania meczu, aktywnego P2P i nagrywania/streamingu
     final isStreamingOrRecording =
         camera.isRecording ||
         streamer.programRecState == RecordingState.recording ||
-        streamer.streamingState == StreamingState.live;
+        streamer.streamingState == StreamingState.live ||
+        streamer.streamingState == StreamingState.connecting ||
+        streamer.streamingState == StreamingState.reconnecting ||
+        p2p.isRemoteStreamLive ||
+        p2p.isRemoteStreamConnecting ||
+        (!p2p.isSinglePhoneMode &&
+            p2p.connectionState == CameraConnectionState.connected);
     final shouldKeepAwake =
         !match.session.isMatchOver || isStreamingOrRecording;
     if (_lastKeepAwakeState != shouldKeepAwake) {
@@ -1115,6 +1319,9 @@ class _PhoneBScorerScreenState extends State<PhoneBScorerScreen>
         }
       });
     }
+
+    final hud = _computeBroadcastHudState(streamer, camera, p2p);
+    final screenHeight = MediaQuery.sizeOf(context).height;
 
     return PopScope(
       canPop: true,
@@ -1133,343 +1340,222 @@ class _PhoneBScorerScreenState extends State<PhoneBScorerScreen>
             fit: StackFit.expand,
             children: [
               // =============================================================
-              // STRUKTURA GŁÓWNA: PIONOWA (PORTRAIT) LUB POZIOMA (LANDSCAPE)
+              // STRUKTURA GŁÓWNA: ZUNIFIKOWANY UKŁAD PIONOWY I POZIOMY
               // =============================================================
               if (isPortrait)
                 Column(
                   children: [
-                    // 0. GÓRNY PASEK TRYBU PRACY SYSTEMU (SOLO / DUAL)
-                    _buildPermanentModeIndicatorBanner(
-                      context,
-                      p2p,
-                      streamer,
-                      camera,
-                      isOutdoor,
-                    ),
-                    // 1. GÓRNY PASEK STATUSU HUD (MENU, LIVE/REC, STATUS PHONE A)
-                    _buildTopBroadcastHUD(
-                      context,
-                      streamer,
-                      match,
-                      camera,
-                      p2p,
-                      true,
+                    // 1. JEDNOLITY GÓRNY PASEK NARZĘDZI I STATUSU TRYBU (SOLO / DUAL)
+                    ScorerTopUtilityBar(
+                      isLandscape: false,
+                      isOutdoor: isOutdoor,
+                      isSingleMode: p2p.isSinglePhoneMode,
+                      isConnected:
+                          p2p.connectionState == CameraConnectionState.connected,
+                      latencyMs: p2p.healthMetrics.latencyMs,
+                      cameraResolutionLabel: camera.settings.resolution.label,
+                      onBack: () => _handleBackNavigation(context),
+                      onOpenModeDetails: () => _showModeDetailsModal(
+                        context,
+                        p2p.isSinglePhoneMode,
+                        p2p,
+                        streamer,
+                        camera,
+                      ),
+                      onEmergencySwitchToSolo: _showEmergencySwitchToSoloDialog,
+                      onOpenScoreboardStudio: () =>
+                          _openScoreboardStudio(context),
+                      onOpenStreamSettings: () =>
+                          unawaited(_openStreamSettings(context)),
+                      onOpenVideoSettings: () => _openVideoSettings(context),
+                      onOpenStatistician: () =>
+                          context.push(AppRouter.statisticianRoute),
+                      onToggleOutdoor: match.toggleOutdoorMode,
+                      onToggleScreenLock: match.toggleScreenLock,
                     ),
 
-                    // 2. AWARYJNY BANER PRZYWRACANIA POŁĄCZENIA I SZYBKIE PRZEŁĄCZENIE NA TRYB SOLO
+                    // 2. AWARYJNY BANER PRZYWRACANIA POŁĄCZENIA (DUAL ROZŁĄCZONY)
                     if (p2p.currentRole != DeviceRole.singlePhoneAllInOne &&
-                        p2p.connectionState !=
-                            CameraConnectionState.connected) ...[
+                        p2p.connectionState != CameraConnectionState.connected)
                       RecoveryBanner(
                         connectionState: p2p.connectionState,
-                        onManualReconnect: () async {
-                          await p2p.joinSession(
-                            hostAddress: p2p.hostAddress.isNotEmpty
-                                ? p2p.hostAddress
-                                : '192.168.68.51',
-                            pairingCode: 'VL-8492',
-                            role: DeviceRole.scorerPhoneB,
-                          );
-                        },
+                        onManualReconnect: () =>
+                            _handleManualReconnect(context, p2p),
                       ),
-                      Container(
-                        margin: const EdgeInsets.symmetric(
-                          horizontal: 10,
-                          vertical: 3,
-                        ),
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 12,
-                          vertical: 6,
-                        ),
-                        decoration: BoxDecoration(
-                          color: const Color(0xFF161F2E),
-                          borderRadius: BorderRadius.circular(10),
-                          border: Border.all(
-                            color: AppTheme.amberAccent.withValues(alpha: 0.8),
-                            width: 1.2,
+
+                    if (!_isBatteryOptIgnored && !_dismissedBatteryBanner)
+                      _buildBatteryOptimizationBanner(),
+
+                    // 3. WIDOK STRUMIENIA WIDEO (16:9 Z TABLICĄ WYNIKÓW, BEZ KOLIZJI PRZYCISKÓW)
+                    if (_isControlsHidden)
+                      Expanded(
+                        child: Center(
+                          child: _buildBroadcastStreamView(
+                            context: context,
+                            match: match,
+                            camera: camera,
+                            streamer: streamer,
+                            p2p: p2p,
+                            isOutdoor: isOutdoor,
+                            isPortrait: true,
                           ),
                         ),
-                        child: Wrap(
-                          alignment: WrapAlignment.spaceBetween,
-                          crossAxisAlignment: WrapCrossAlignment.center,
-                          spacing: 8,
-                          runSpacing: 6,
-                          children: [
-                            const Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                Icon(
-                                  Icons.phone_android,
-                                  size: 16,
-                                  color: AppTheme.amberAccent,
-                                ),
-                                SizedBox(width: 8),
-                                Flexible(
-                                  child: Text(
-                                    'Brak sygnału z Phone A (rozładowany / rozłączony)?',
-                                    style: TextStyle(
-                                      fontSize: 11,
-                                      fontWeight: FontWeight.bold,
-                                      color: Colors.white,
-                                    ),
-                                    maxLines: 2,
-                                    overflow: TextOverflow.ellipsis,
-                                  ),
-                                ),
-                              ],
-                            ),
-                            ElevatedButton.icon(
-                              onPressed: () {
-                                HapticFeedback.mediumImpact();
-                                _showEmergencySwitchToSoloDialog();
-                              },
-                              icon: const Icon(Icons.swap_horiz, size: 14),
-                              label: const Text('PRZEŁĄCZ NA SOLO'),
-                              style: ElevatedButton.styleFrom(
-                                backgroundColor: AppTheme.cyanAccent,
-                                foregroundColor: Colors.black,
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 10,
-                                  vertical: 4,
-                                ),
-                                textStyle: const TextStyle(
-                                  fontSize: 11,
-                                  fontWeight: FontWeight.bold,
-                                ),
-                              ),
-                            ),
-                          ],
+                      )
+                    else
+                      ConstrainedBox(
+                        constraints: BoxConstraints(
+                          maxHeight: (screenHeight * 0.30).clamp(150.0, 260.0),
+                        ),
+                        child: _buildBroadcastStreamView(
+                          context: context,
+                          match: match,
+                          camera: camera,
+                          streamer: streamer,
+                          p2p: p2p,
+                          isOutdoor: isOutdoor,
+                          isPortrait: true,
                         ),
                       ),
-                    ],
 
-                    // 3. WIDOK STRUMIENIA WIDEO (16:9 DOPASOWANY DO SZEROKOŚCI Z NAŁOŻONĄ TABLICĄ WYNIKÓW)
-                    _buildBroadcastStreamView(
+                    // 4. DEDYKOWANY PASEK STEROWANIA KAMERĄ I NAKŁADKĄ (BEZ NAKŁADANIA NA TABLICĘ)
+                    _buildUnifiedCameraQuickStrip(
                       context: context,
                       match: match,
                       camera: camera,
                       streamer: streamer,
                       p2p: p2p,
                       isOutdoor: isOutdoor,
-                      isPortrait: true,
+                      compact: false,
                     ),
 
-                    // 4. OBSZAR KOKPITU SĘDZIEGO (PŁYNNIE CHOWANY / ROZWIJANY)
-                    Expanded(
-                      child: Stack(
-                        fit: StackFit.expand,
-                        children: [
-                          AnimatedSlide(
-                            offset: _isControlsHidden
-                                ? const Offset(0, 1.05)
-                                : Offset.zero,
-                            duration: const Duration(milliseconds: 250),
-                            curve: Curves.easeInOutCubic,
-                            child: Align(
-                              alignment: Alignment.topCenter,
-                              child: SingleChildScrollView(
-                                physics: const ClampingScrollPhysics(),
-                                child: Column(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    _buildTactileScorePadWidget(
-                                      context,
-                                      match,
-                                      isOutdoor,
-                                    ),
-                                  ],
-                                ),
-                              ),
-                            ),
-                          ),
+                    // 5. BELKA TRANSPORTU TRANSMISJI I STOPERA MECZU (LIVE + REC + CZAS MECZU)
+                    ScorerBroadcastTransportBar(
+                      isLive: hud.isLive,
+                      isRecActive: hud.isRecActive,
+                      isRecStopping: hud.isRecStopping,
+                      recLabel: hud.recLabel,
+                      formattedMatchDuration: match.formattedMatchDuration,
+                      matchDuration: match.matchDuration,
+                      isMatchTimerRunning: match.isMatchTimerRunning,
+                      compact: false,
+                      isOutdoor: isOutdoor,
+                      onToggleLive: () =>
+                          unawaited(_onToggleLiveStream(context, streamer, match)),
+                      onLongPressLive: () =>
+                          unawaited(_openStreamSettings(context)),
+                      onToggleRec: hud.isRecStopping
+                          ? null
+                          : () => unawaited(_handleToggleRecording(context)),
+                      onToggleMatchTimer: () =>
+                          _onToggleMatchTimer(context, match, p2p),
+                      onResetMatchTimer: () =>
+                          _onResetMatchTimer(context, match, p2p),
+                    ),
 
-                          // PRZYCISK PRZYWRÓCENIA KOKPITU
-                          if (_isControlsHidden)
-                            Positioned(
-                              bottom: 12,
-                              left: 0,
-                              right: 0,
-                              child: _buildFloatingRestoreControlsButton(),
-                            ),
-                        ],
+                    // 6. KOKPIT SĘDZIEGO (PŁYNNIE CHOWANY / ROZWIJANY)
+                    if (!_isControlsHidden)
+                      Expanded(
+                        child: _buildTactileScorePadWidget(
+                          context,
+                          match,
+                          isOutdoor,
+                          isCompactLandscape: false,
+                        ),
+                      )
+                    else
+                      Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 8),
+                        child: _buildFloatingRestoreControlsButton(),
                       ),
-                    ),
 
-                    // 5. STAŁY DOK DOLNY (ZAWSZE DOSTĘPNY W PORTRAIT, NIEZALEŻNIE OD SCROLLA)
+                    // 7. STAŁY DOK DOLNY W PORTRAIT (STREFA KCIUKA)
                     _buildBottomModernNavBar(context, streamer, p2p),
                   ],
                 )
-              else
-              // =============================================================
-              // UKŁAD POZIOMY (LANDSCAPE)
-              // =============================================================
-              if (_isLandscapeFullScreenPreview)
-                Stack(
-                  fit: StackFit.expand,
-                  children: [
-                    // WARSTWA 0: Strumień wideo z dynamicznym marginesem tablicy (topOffset: 52.0)
-                    Center(
-                      child: _buildBroadcastStreamView(
-                        context: context,
-                        match: match,
-                        camera: camera,
-                        streamer: streamer,
-                        p2p: p2p,
-                        isOutdoor: isOutdoor,
-                        isPortrait: false,
-                        topOffset: 52.0,
-                      ),
-                    ),
-
-                    // WARSTWA 3: GÓRNY PASEK KONTROLNY PEŁNEGO EKRANU (ZAMKNIJ + TELEMETRIA + OVERLAY)
-                    Positioned(
-                      top: 0,
-                      left: 0,
-                      right: 0,
-                      child: SafeArea(
-                        bottom: false,
-                        left: true,
-                        right: true,
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-                          decoration: const BoxDecoration(
-                            gradient: LinearGradient(
-                              begin: Alignment.topCenter,
-                              end: Alignment.bottomCenter,
-                              colors: [Colors.black87, Colors.transparent],
-                            ),
-                          ),
-                          child: Row(
-                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                            children: [
-                              InkWell(
-                                onTap: () {
-                                  HapticFeedback.selectionClick();
-                                  setState(() {
-                                    _isLandscapeFullScreenPreview = false;
-                                  });
-                                },
-                                borderRadius: BorderRadius.circular(20),
-                                child: Container(
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 12,
-                                    vertical: 6,
-                                  ),
-                                  decoration: BoxDecoration(
-                                    color: Colors.black.withValues(alpha: 0.75),
-                                    borderRadius: BorderRadius.circular(20),
-                                    border: Border.all(color: Colors.white30, width: 1),
-                                  ),
-                                  child: const Row(
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: [
-                                      Icon(
-                                        Icons.fullscreen_exit,
-                                        size: 16,
-                                        color: Colors.white,
-                                      ),
-                                      SizedBox(width: 6),
-                                      Text(
-                                        'ZAMKNIJ PEŁNY EKRAN',
-                                        style: TextStyle(
-                                          color: Colors.white,
-                                          fontSize: 11,
-                                          fontWeight: FontWeight.bold,
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                              ),
-
-                              // PRAWA STRONA TOP BARA: Pigułka Overlay ON/OFF
-                              InkWell(
-                                onTap: () {
-                                  HapticFeedback.selectionClick();
-                                  final nextVis = !streamer.isOverlayVisible;
-                                  streamer.toggleOverlayVisibility(nextVis);
-                                  if (!p2p.isSinglePhoneMode) {
-                                    unawaited(
-                                      p2p.sendUpdateOverlayConfig(
-                                        streamer.buildOverlayBurnInState(match.session),
-                                        useThreeLetterAcronyms: streamer.useThreeLetterAcronyms,
-                                        showServeIndicator: streamer.showServeIndicator,
-                                        showTimeoutCountdown: streamer.showTimeoutCountdown,
-                                      ),
-                                    );
-                                  }
-                                },
-                                borderRadius: BorderRadius.circular(16),
-                                child: Container(
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 10,
-                                    vertical: 5,
-                                  ),
-                                  decoration: BoxDecoration(
-                                    color: streamer.isOverlayVisible
-                                        ? AppTheme.cyanAccent.withValues(alpha: 0.25)
-                                        : Colors.black.withValues(alpha: 0.65),
-                                    borderRadius: BorderRadius.circular(16),
-                                    border: Border.all(
-                                      color: streamer.isOverlayVisible
-                                          ? AppTheme.cyanAccent
-                                          : Colors.white30,
-                                    ),
-                                  ),
-                                  child: Row(
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: [
-                                      Icon(
-                                        streamer.isOverlayVisible
-                                            ? Icons.layers
-                                            : Icons.layers_clear,
-                                        size: 14,
-                                        color: streamer.isOverlayVisible
-                                            ? AppTheme.cyanAccent
-                                            : Colors.white70,
-                                      ),
-                                      const SizedBox(width: 5),
-                                      Text(
-                                        streamer.isOverlayVisible
-                                            ? 'TABLICA ON'
-                                            : 'TABLICA OFF',
-                                        style: TextStyle(
-                                          fontSize: 10.5,
-                                          fontWeight: FontWeight.bold,
-                                          color: streamer.isOverlayVisible
-                                              ? AppTheme.cyanAccent
-                                              : Colors.white70,
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
-                    ),
-                  ],
+              else if (_isLandscapeFullScreenPreview)
+                _buildUnifiedLandscapeFullscreenPreview(
+                  context: context,
+                  match: match,
+                  camera: camera,
+                  streamer: streamer,
+                  p2p: p2p,
+                  isOutdoor: isOutdoor,
                 )
               else
                 Column(
                   children: [
-                    _buildPermanentModeIndicatorBanner(
-                      context,
-                      p2p,
-                      streamer,
-                      camera,
-                      isOutdoor,
-                    ),
-                    Expanded(
-                      child: _buildLandscapeSplitView(
+                    // 1. JEDNORZĘDOWY GÓRNY PASEK LANDSCAPE: MENU + TRYB + LIVE + REC + STOPER + NARZĘDZIA
+                    ScorerTopUtilityBar(
+                      isLandscape: true,
+                      isOutdoor: isOutdoor,
+                      isSingleMode: p2p.isSinglePhoneMode,
+                      isConnected:
+                          p2p.connectionState == CameraConnectionState.connected,
+                      latencyMs: p2p.healthMetrics.latencyMs,
+                      cameraResolutionLabel: camera.settings.resolution.label,
+                      onBack: () => _handleBackNavigation(context),
+                      onOpenModeDetails: () => _showModeDetailsModal(
                         context,
-                        match,
+                        p2p.isSinglePhoneMode,
+                        p2p,
                         streamer,
                         camera,
-                        p2p,
-                        isOutdoor,
+                      ),
+                      onEmergencySwitchToSolo: _showEmergencySwitchToSoloDialog,
+                      onOpenScoreboardStudio: () =>
+                          _openScoreboardStudio(context),
+                      onOpenStreamSettings: () =>
+                          unawaited(_openStreamSettings(context)),
+                      onOpenVideoSettings: () => _openVideoSettings(context),
+                      onOpenStatistician: () =>
+                          context.push(AppRouter.statisticianRoute),
+                      onToggleOutdoor: match.toggleOutdoorMode,
+                      onToggleScreenLock: match.toggleScreenLock,
+                      inlineTransportSection: ScorerBroadcastTransportBar(
+                        isLive: hud.isLive,
+                        isRecActive: hud.isRecActive,
+                        isRecStopping: hud.isRecStopping,
+                        recLabel: hud.recLabel,
+                        formattedMatchDuration: match.formattedMatchDuration,
+                        matchDuration: match.matchDuration,
+                        isMatchTimerRunning: match.isMatchTimerRunning,
+                        compact: true,
+                        isOutdoor: isOutdoor,
+                        onToggleLive: () => unawaited(
+                          _onToggleLiveStream(context, streamer, match),
+                        ),
+                        onLongPressLive: () =>
+                            unawaited(_openStreamSettings(context)),
+                        onToggleRec: hud.isRecStopping
+                            ? null
+                            : () => unawaited(_handleToggleRecording(context)),
+                        onToggleMatchTimer: () =>
+                            _onToggleMatchTimer(context, match, p2p),
+                        onResetMatchTimer: () =>
+                            _onResetMatchTimer(context, match, p2p),
+                      ),
+                    ),
+
+                    if (p2p.currentRole != DeviceRole.singlePhoneAllInOne &&
+                        p2p.connectionState != CameraConnectionState.connected)
+                      RecoveryBanner(
+                        connectionState: p2p.connectionState,
+                        onManualReconnect: () =>
+                            _handleManualReconnect(context, p2p),
+                      ),
+
+                    if (!_isBatteryOptIgnored && !_dismissedBatteryBanner)
+                      _buildBatteryOptimizationBanner(),
+
+                    // 2. ZUNIFIKOWANY SPLIT-VIEW LANDSCAPE (LEWO: PiP + KAMERA | PRAWO: PEŁNY KOKPIT)
+                    Expanded(
+                      child: _buildUnifiedLandscapeSplitView(
+                        context: context,
+                        match: match,
+                        streamer: streamer,
+                        camera: camera,
+                        p2p: p2p,
+                        isOutdoor: isOutdoor,
                       ),
                     ),
                   ],
@@ -1491,184 +1577,64 @@ class _PhoneBScorerScreenState extends State<PhoneBScorerScreen>
     );
   }
 
-  Widget _buildPermanentModeIndicatorBanner(
-    BuildContext context,
-    P2PConnectionProvider p2p,
-    StreamerProvider streamer,
-    CameraProvider camera,
-    bool isOutdoor,
-  ) {
-    final bool isSingleMode = p2p.isSinglePhoneMode;
-    final bool isConnected =
-        p2p.connectionState == CameraConnectionState.connected;
-
-    final Color primaryColor = isSingleMode
-        ? AppTheme.cyanAccent
-        : (isConnected ? AppTheme.greenLive : Colors.redAccent);
-
-    final Color bgColor = isSingleMode
-        ? const Color(0xFF0C2433)
-        : (isConnected ? const Color(0xFF0C2B1D) : const Color(0xFF331418));
-
+  Widget _buildBatteryOptimizationBanner() {
     return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+      margin: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
       decoration: BoxDecoration(
-        color: bgColor,
-        border: Border(
-          bottom: BorderSide(
-            color: primaryColor.withValues(alpha: 0.8),
-            width: 1.5,
-          ),
-        ),
+        color: const Color(0xFF1F160A),
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(color: AppTheme.amberAccent.withValues(alpha: 0.7)),
       ),
       child: Row(
-        mainAxisAlignment: MainAxisAlignment.spaceBetween,
         children: [
-          // Lewa strona: pulsująca kropka + ikona + nazwa trybu
-          Expanded(
-            child: InkWell(
-              onTap: () {
-                HapticFeedback.selectionClick();
-                _showModeDetailsModal(
-                  context,
-                  isSingleMode,
-                  p2p,
-                  streamer,
-                  camera,
-                );
-              },
-              borderRadius: BorderRadius.circular(6),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  PulseDot(color: primaryColor, size: 8),
-                  const SizedBox(width: 7),
-                  Icon(
-                    isSingleMode ? Icons.phone_android : Icons.phonelink,
-                    color: primaryColor,
-                    size: 15,
-                  ),
-                  const SizedBox(width: 6),
-                  Flexible(
-                    child: Text(
-                      isSingleMode
-                          ? 'TRYB SOLO (1 SMARTFON - LOKALNA KAMERA)'
-                          : (isConnected
-                                ? 'TRYB DUAL (ODBIÓR Z PHONE A • ${p2p.healthMetrics.latencyMs}ms)'
-                                : 'TRYB DUAL (BRAK SYGNAŁU Z PHONE A)'),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: 10.5,
-                        fontWeight: FontWeight.w900,
-                        color: primaryColor,
-                        letterSpacing: 0.5,
-                      ),
-                    ),
-                  ),
-                ],
-              ),
+          const Icon(Icons.battery_alert, color: AppTheme.amberAccent, size: 16),
+          const SizedBox(width: 8),
+          const Expanded(
+            child: Text(
+              'Optymalizacja baterii może rozłączyć sterowanie P2P w trakcie długiego meczu.',
+              style: TextStyle(color: Colors.white, fontSize: 10.5, fontWeight: FontWeight.w600),
             ),
           ),
-          const SizedBox(width: 8),
-
-          // Prawa strona: przyciski akcji trybu
-          Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              if (!isSingleMode && !isConnected)
-                ElevatedButton.icon(
-                  onPressed: () {
-                    HapticFeedback.mediumImpact();
-                    _showEmergencySwitchToSoloDialog();
-                  },
-                  icon: const Icon(Icons.swap_horiz, size: 13),
-                  label: const Text('AWARYJNE SOLO'),
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: AppTheme.amberAccent,
-                    foregroundColor: Colors.black,
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 8,
-                      vertical: 2,
-                    ),
-                    minimumSize: const Size(0, 26),
-                    textStyle: const TextStyle(
-                      fontSize: 10,
-                      fontWeight: FontWeight.w900,
-                    ),
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(6),
-                    ),
-                  ),
-                )
-              else
-                InkWell(
-                  onTap: () {
-                    HapticFeedback.selectionClick();
-                    _showModeDetailsModal(
-                      context,
-                      isSingleMode,
-                      p2p,
-                      streamer,
-                      camera,
-                    );
-                  },
-                  borderRadius: BorderRadius.circular(6),
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 7,
-                      vertical: 3,
-                    ),
-                    decoration: BoxDecoration(
-                      color: Colors.white10,
-                      borderRadius: BorderRadius.circular(6),
-                      border: Border.all(color: Colors.white24),
-                    ),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Icon(
-                          isSingleMode ? Icons.phonelink : Icons.phone_android,
-                          size: 11,
-                          color: Colors.white70,
-                        ),
-                        const SizedBox(width: 4),
-                        Text(
-                          isSingleMode ? 'ZMIEŃ NA DUAL' : 'ZMIEŃ NA SOLO',
-                          style: const TextStyle(
-                            fontSize: 9.5,
-                            fontWeight: FontWeight.bold,
-                            color: Colors.white,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-            ],
+          const SizedBox(width: 6),
+          ElevatedButton(
+            onPressed: () => unawaited(PowerGuardService.openBatteryOptimizationSettings()),
+            style: ElevatedButton.styleFrom(
+              backgroundColor: AppTheme.amberAccent,
+              foregroundColor: Colors.black,
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+              minimumSize: const Size(0, 26),
+            ),
+            child: const Text('USTAWIENIA', style: TextStyle(fontSize: 9.5, fontWeight: FontWeight.w900)),
+          ),
+          const SizedBox(width: 4),
+          InkWell(
+            onTap: () => setState(() => _dismissedBatteryBanner = true),
+            child: const Padding(
+              padding: EdgeInsets.all(2),
+              child: Icon(Icons.close, color: Colors.white54, size: 15),
+            ),
           ),
         ],
       ),
     );
   }
 
-  Widget _buildTopBroadcastHUD(
-    BuildContext context,
+  ({bool isLive, bool isRecActive, bool isRecStopping, String recLabel})
+  _computeBroadcastHudState(
     StreamerProvider streamer,
-    MatchProvider match,
     CameraProvider camera,
     P2PConnectionProvider p2p,
-    bool isPortrait,
   ) {
     final isSingleMode = p2p.currentRole == DeviceRole.singlePhoneAllInOne;
     final phoneAStatus = p2p.phoneAStatus;
     final isLive = isSingleMode
-        ? streamer.streamingState == StreamingState.live
-        : (phoneAStatus?.isStreaming ??
-              (streamer.streamingState == StreamingState.live));
-    final isOutdoor = match.isOutdoorModeEnabled;
-
+        ? (streamer.streamingState == StreamingState.live ||
+              streamer.streamingState == StreamingState.connecting ||
+              streamer.streamingState == StreamingState.reconnecting)
+        : (phoneAStatus != null
+              ? (p2p.isRemoteStreamLive || p2p.isRemoteStreamConnecting)
+              : (streamer.streamingState == StreamingState.live));
     final isRecActive = isSingleMode
         ? camera.isRecording
         : (phoneAStatus?.isRecording ??
@@ -1682,1182 +1648,421 @@ class _PhoneBScorerScreenState extends State<PhoneBScorerScreen>
               ? Duration(seconds: phoneAStatus.recordingDurationSeconds)
               : streamer.programRecDuration);
 
-    String recLabel;
+    final String recLabel;
     if (isRecStopping) {
       recLabel = 'ZAPIS...';
     } else if (isRecActive) {
       recLabel = 'REC ${_formatDuration(recDuration)}';
     } else {
-      recLabel = 'START REC (${camera.recordingType.shortLabel})';
+      recLabel = 'START REC';
     }
 
-    if (isPortrait) {
-      return Container(
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
-        decoration: BoxDecoration(
-          color: isOutdoor ? Colors.black : const Color(0xF20A0E17),
-          border: const Border(bottom: BorderSide(color: Colors.white12)),
-          boxShadow: const [
-            BoxShadow(
-              color: Colors.black54,
-              blurRadius: 8,
-              offset: Offset(0, 2),
+    return (
+      isLive: isLive,
+      isRecActive: isRecActive,
+      isRecStopping: isRecStopping,
+      recLabel: recLabel,
+    );
+  }
+
+  void _handleBackNavigation(BuildContext context) {
+    if (context.canPop()) {
+      context.pop();
+    } else {
+      context.go(AppRouter.initialRoute);
+    }
+  }
+
+  Future<void> _handleManualReconnect(
+    BuildContext context,
+    P2PConnectionProvider p2p,
+  ) async {
+    if (p2p.isHost ||
+        p2p.hostAddress.trim().isEmpty ||
+        p2p.hostAddress == '127.0.0.1') {
+      _openCameraConnectionModal(context);
+      return;
+    }
+    await p2p.joinSession(
+      hostAddress: p2p.hostAddress,
+      pairingCode: p2p.pairingCode.isNotEmpty ? p2p.pairingCode : 'VL-8492',
+      role: DeviceRole.scorerPhoneB,
+    );
+  }
+
+  void _onToggleMatchTimer(
+    BuildContext context,
+    MatchProvider match,
+    P2PConnectionProvider p2p,
+  ) {
+    match.toggleMatchTimer();
+    if (!p2p.isSinglePhoneMode) {
+      unawaited(p2p.broadcastScore(match.toScorePayload));
+    }
+  }
+
+  void _onResetMatchTimer(
+    BuildContext context,
+    MatchProvider match,
+    P2PConnectionProvider p2p,
+  ) {
+    match.resetMatchTimer();
+    if (!p2p.isSinglePhoneMode) {
+      unawaited(p2p.broadcastScore(match.toScorePayload));
+    }
+  }
+
+  Widget _buildUnifiedCameraQuickStrip({
+    required BuildContext context,
+    required MatchProvider match,
+    required CameraProvider camera,
+    required StreamerProvider streamer,
+    required P2PConnectionProvider p2p,
+    required bool isOutdoor,
+    required bool compact,
+  }) {
+    final isStreamingLive = p2p.isSinglePhoneMode
+        ? (streamer.streamingState == StreamingState.live ||
+              streamer.streamingState == StreamingState.connecting ||
+              streamer.streamingState == StreamingState.reconnecting)
+        : (p2p.isRemoteStreamLive || p2p.isRemoteStreamConnecting);
+    final isPortrait =
+        MediaQuery.orientationOf(context) == Orientation.portrait;
+
+    return ScorerCameraQuickStrip(
+      isOverlayVisible: streamer.isOverlayVisible,
+      isAudioMuted: streamer.isAudioMuted,
+      canFlipCamera:
+          !p2p.isSinglePhoneMode ||
+          camera.availableCamerasList.length > 1 ||
+          isStreamingLive,
+      canToggleTorch: !p2p.isSinglePhoneMode || camera.isCameraInitialized,
+      isTorchOn: camera.isTorchOn,
+      showLocalCameraPreview: _showLocalCameraPreview,
+      isControlsHidden:
+          isPortrait ? _isControlsHidden : _isLandscapeFullScreenPreview,
+      recordingType: camera.recordingType,
+      currentZoom: camera.settings.zoom,
+      showUltraWideZoom:
+          !p2p.isSinglePhoneMode || camera.settings.minZoomLevel < 1.0,
+      showTeleZoom:
+          !p2p.isSinglePhoneMode || camera.settings.maxZoomLevel >= 2.0,
+      isOutdoor: isOutdoor,
+      compact: compact,
+      onToggleAudioMute: () => _onToggleAudioMute(streamer, p2p),
+      onToggleOverlay: () {
+        final nextVis = !streamer.isOverlayVisible;
+        streamer.toggleOverlayVisibility(nextVis);
+        if (!p2p.isSinglePhoneMode) {
+          unawaited(
+            p2p.sendUpdateOverlayConfig(
+              streamer.buildOverlayBurnInState(match.session),
+              useThreeLetterAcronyms: streamer.useThreeLetterAcronyms,
+              showServeIndicator: streamer.showServeIndicator,
+              showTimeoutCountdown: streamer.showTimeoutCountdown,
             ),
-          ],
-        ),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            // RZĄD 1: MENU, TRYB STRUMIENIA / KOKPIT, SZYBKIE PRZEŁĄCZNIKI (ZABEZPIECZONE PRZED OVERFLOW)
-            LayoutBuilder(
-              builder: (context, constraints) => SingleChildScrollView(
-                scrollDirection: Axis.horizontal,
-                physics: const BouncingScrollPhysics(),
-                child: ConstrainedBox(
-                  constraints: BoxConstraints(minWidth: constraints.maxWidth),
-                  child: Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          // PRZYCISK WYJŚCIA DO MENU GŁÓWNEGO - DUŻY, CZYTELNY
-                          InkWell(
-                            onTap: () {
-                              if (context.canPop()) {
-                                context.pop();
-                              } else {
-                                context.go(AppRouter.initialRoute);
-                              }
-                            },
-                            borderRadius: BorderRadius.circular(8),
-                            child: Container(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 7,
-                                vertical: 5,
-                              ),
-                              decoration: BoxDecoration(
-                                color: Colors.white12,
-                                borderRadius: BorderRadius.circular(8),
-                                border: Border.all(color: Colors.white24),
-                              ),
-                              child: const Row(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  Icon(
-                                    Icons.arrow_back_ios_new,
-                                    color: Colors.white,
-                                    size: 11,
-                                  ),
-                                  SizedBox(width: 4),
-                                  Text(
-                                    'MENU',
-                                    style: TextStyle(
-                                      fontSize: 11,
-                                      fontWeight: FontWeight.w900,
-                                      color: Colors.white,
-                                      letterSpacing: 0.5,
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
-                          ),
+          );
+        }
+      },
+      onFlipCamera: () async {
+        if (!p2p.isSinglePhoneMode) {
+          await p2p.sendUpdateCameraConfig(
+            camera.settings,
+            switchLensDirection: true,
+          );
+        } else if (isStreamingLive) {
+          await NativeStreamBurnerBridge().switchCamera();
+        } else {
+          await camera.switchCamera();
+        }
+      },
+      onToggleTorch: () async {
+        await camera.toggleTorch();
+        if (!p2p.isSinglePhoneMode) {
+          await p2p.sendUpdateCameraConfig(
+            camera.settings,
+            torchOn: camera.isTorchOn,
+          );
+        }
+      },
+      onCycleRecordingType: () {
+        final current = camera.recordingType;
+        final next = current == RecordingType.programWithScoreboard
+            ? RecordingType.rawCamera
+            : (current == RecordingType.rawCamera
+                  ? RecordingType.dual
+                  : RecordingType.programWithScoreboard);
+        camera.setRecordingType(next);
+      },
+      onSelectZoom: (targetZoom) async {
+        await camera.setZoom(targetZoom);
+        if (!p2p.isSinglePhoneMode) {
+          await p2p.sendUpdateCameraConfig(camera.settings);
+        }
+      },
+      onTogglePreviewSource: () async {
+        if (_isCameraToggling) return;
+        _isCameraToggling = true;
+        try {
+          final nextPreview = !_showLocalCameraPreview;
+          setState(() => _showLocalCameraPreview = nextPreview);
+          if (p2p.isSinglePhoneMode) {
+            final isNativeActive =
+                NativeStreamBurnerBridge().isStreaming ||
+                NativeStreamBurnerBridge().isRecording ||
+                isStreamingLive;
+            if (nextPreview &&
+                !camera.isCameraInitialized &&
+                !isNativeActive &&
+                !camera.isSimulationMode) {
+              await camera.initializeCamera();
+            }
+          } else {
+            unawaited(p2p.sendSyncState());
+          }
+        } finally {
+          _isCameraToggling = false;
+        }
+      },
+      onToggleFullscreen: () {
+        setState(() {
+          if (isPortrait) {
+            _isControlsHidden = !_isControlsHidden;
+            _selectedNavIndex = _isControlsHidden ? 1 : 0;
+          } else {
+            _isLandscapeFullScreenPreview = !_isLandscapeFullScreenPreview;
+          }
+        });
+      },
+    );
+  }
 
-                          const SizedBox(width: 6),
-
-                          // PRZYCISK SZYBKIEGO UKRYWANIA / POKAZYWANIA STEROWANIA
-                          InkWell(
-                            onTap: () {
-                              HapticFeedback.selectionClick();
-                              setState(() {
-                                _isControlsHidden = !_isControlsHidden;
-                              });
-                            },
-                            borderRadius: BorderRadius.circular(8),
-                            child: Container(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 6,
-                                vertical: 5,
-                              ),
-                              decoration: BoxDecoration(
-                                color: _isControlsHidden
-                                    ? AppTheme.amberAccent
-                                    : Colors.white12,
-                                borderRadius: BorderRadius.circular(8),
-                                border: Border.all(
-                                  color: _isControlsHidden
-                                      ? AppTheme.amberAccent
-                                      : Colors.white24,
-                                ),
-                              ),
-                              child: Row(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  Icon(
-                                    _isControlsHidden
-                                        ? Icons.sports_volleyball
-                                        : Icons.visibility_outlined,
-                                    size: 13,
-                                    color: _isControlsHidden
-                                        ? Colors.black
-                                        : Colors.white,
-                                  ),
-                                  const SizedBox(width: 3),
-                                  Text(
-                                    _isControlsHidden ? 'KOKPIT' : 'PODGLĄD',
-                                    style: TextStyle(
-                                      fontSize: 10,
-                                      fontWeight: FontWeight.w900,
-                                      color: _isControlsHidden
-                                          ? Colors.black
-                                          : Colors.white,
-                                      letterSpacing: 0.3,
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
-
-                      const SizedBox(width: 8),
-
-                      Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          // PRZYCISK USTAWIENIA TRANSMISJI RTMP / YOUTUBE
-                          IconButton(
-                            padding: EdgeInsets.zero,
-                            style: IconButton.styleFrom(
-                              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                            ),
-                            constraints: const BoxConstraints(
-                              minWidth: 26,
-                              minHeight: 28,
-                            ),
-                            icon: const Icon(
-                              Icons.stream,
-                              size: 16,
-                              color: AppTheme.amberAccent,
-                            ),
-                            tooltip:
-                                'Ustawienia Transmisji RTMP / YouTube Live',
-                            onPressed: () => _openStreamSettings(context),
-                          ),
-
-                          // PRZYCISK PARAMETRY WIDEO
-                          IconButton(
-                            padding: EdgeInsets.zero,
-                            style: IconButton.styleFrom(
-                              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                            ),
-                            constraints: const BoxConstraints(
-                              minWidth: 26,
-                              minHeight: 28,
-                            ),
-                            icon: const Icon(
-                              Icons.tune,
-                              size: 16,
-                              color: AppTheme.cyanAccent,
-                            ),
-                            tooltip: 'Parametry Zapisu Wideo i Kodera',
-                            onPressed: () => _openVideoSettings(context),
-                          ),
-
-                          // TOGGLE OUTDOOR HIGH CONTRAST
-                          IconButton(
-                            padding: EdgeInsets.zero,
-                            style: IconButton.styleFrom(
-                              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                            ),
-                            constraints: const BoxConstraints(
-                              minWidth: 26,
-                              minHeight: 28,
-                            ),
-                            icon: Icon(
-                              isOutdoor
-                                  ? Icons.wb_sunny
-                                  : Icons.wb_sunny_outlined,
-                              size: 16,
-                              color: isOutdoor
-                                  ? AppTheme.amberAccent
-                                  : Colors.white54,
-                            ),
-                            tooltip: 'Tryb Pełne Słońce (High Contrast)',
-                            onPressed: () {
-                              HapticFeedback.selectionClick();
-                              match.toggleOutdoorMode();
-                            },
-                          ),
-
-                          // TOGGLE SCREEN LOCK (GHOST TOUCH PREVENTION)
-                          IconButton(
-                            padding: EdgeInsets.zero,
-                            style: IconButton.styleFrom(
-                              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                            ),
-                            constraints: const BoxConstraints(
-                              minWidth: 26,
-                              minHeight: 28,
-                            ),
-                            icon: const Icon(
-                              Icons.lock_outline,
-                              size: 16,
-                              color: Colors.white70,
-                            ),
-                            tooltip: 'Zablokuj Ekran Sędziego',
-                            onPressed: () {
-                              HapticFeedback.mediumImpact();
-                              match.toggleScreenLock();
-                            },
-                          ),
-
-                          const SizedBox(width: 4),
-                          const Icon(
-                            Icons.battery_5_bar,
-                            size: 13,
-                            color: AppTheme.greenLive,
-                          ),
-                          const SizedBox(width: 2),
-                          const Text(
-                            '88%',
-                            style: TextStyle(
-                              fontSize: 10,
-                              fontWeight: FontWeight.bold,
-                              color: Colors.white70,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-            ),
-
-            const SizedBox(height: 6),
-
-            // RZĄD 2: DUŻE PRZYCISKI START LIVE, START REC, TELEMETRIA PHONE A I REC W TLE (ZABEZPIECZONE PRZED OVERFLOW)
-            LayoutBuilder(
-              builder: (context, constraints) => SingleChildScrollView(
-                scrollDirection: Axis.horizontal,
-                physics: const BouncingScrollPhysics(),
-                child: ConstrainedBox(
-                  constraints: BoxConstraints(minWidth: constraints.maxWidth),
-                  child: Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      // PRZYCISK START / STOP LIVE BROADCAST
-                      InkWell(
-                        onTap: () async {
-                          HapticFeedback.heavyImpact();
-                          await _onToggleLiveStream(
-                            context,
-                            streamer,
-                            context.read<MatchProvider>(),
-                          );
-                        },
-                        onLongPress: () {
-                          HapticFeedback.mediumImpact();
-                          _openStreamSettings(context);
-                        },
-                        borderRadius: BorderRadius.circular(8),
-                        child: Container(
-                          height: 38,
-                          padding: const EdgeInsets.symmetric(horizontal: 10),
-                          decoration: BoxDecoration(
-                            color: isLive
-                                ? AppTheme.redLive.withValues(alpha: 0.25)
-                                : Colors.white10,
-                            borderRadius: BorderRadius.circular(8),
-                            border: Border.all(
-                              color: isLive ? AppTheme.redLive : Colors.white24,
-                              width: isLive ? 1.5 : 1,
-                            ),
-                          ),
-                          child: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            mainAxisAlignment: MainAxisAlignment.center,
-                            children: [
-                              Container(
-                                width: 9,
-                                height: 9,
-                                decoration: BoxDecoration(
-                                  color: isLive
-                                      ? AppTheme.redLive
-                                      : const Color(0xFF757575),
-                                  shape: BoxShape.circle,
-                                  boxShadow: [
-                                    if (isLive)
-                                      const BoxShadow(
-                                        color: AppTheme.redLive,
-                                        blurRadius: 6,
-                                      ),
-                                  ],
-                                ),
-                              ),
-                              const SizedBox(width: 6),
-                              Text(
-                                isLive ? 'LIVE' : 'START LIVE',
-                                style: TextStyle(
-                                  fontSize: 12,
-                                  fontWeight: FontWeight.w900,
-                                  color: isLive
-                                      ? AppTheme.redLive
-                                      : Colors.white,
-                                  letterSpacing: 0.4,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
-
-                      const SizedBox(width: 8),
-
-                      // PRZYCISK START / STOP REC
-                      InkWell(
-                        onTap: isRecStopping
-                            ? null
-                            : () {
-                                HapticFeedback.mediumImpact();
-                                _handleToggleRecording(context);
-                              },
-                        borderRadius: BorderRadius.circular(8),
-                        child: Container(
-                          height: 38,
-                          padding: const EdgeInsets.symmetric(horizontal: 10),
-                          decoration: BoxDecoration(
-                            color: isRecActive
-                                ? AppTheme.redLive.withValues(alpha: 0.25)
-                                : (isRecStopping
-                                      ? Colors.amber.withValues(alpha: 0.2)
-                                      : Colors.white10),
-                            borderRadius: BorderRadius.circular(8),
-                            border: Border.all(
-                              color: isRecActive
-                                  ? AppTheme.redLive
-                                  : (isRecStopping
-                                        ? AppTheme.amberAccent
-                                        : Colors.white24),
-                              width: isRecActive ? 1.5 : 1,
-                            ),
-                          ),
-                          child: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            mainAxisAlignment: MainAxisAlignment.center,
-                            children: [
-                              Container(
-                                width: 8,
-                                height: 8,
-                                decoration: BoxDecoration(
-                                  color: isRecActive
-                                      ? AppTheme.redLive
-                                      : (isRecStopping
-                                            ? AppTheme.amberAccent
-                                            : Colors.white38),
-                                  shape: BoxShape.circle,
-                                  boxShadow: [
-                                    if (isRecActive)
-                                      const BoxShadow(
-                                        color: AppTheme.redLive,
-                                        blurRadius: 4,
-                                      ),
-                                  ],
-                                ),
-                              ),
-                              const SizedBox(width: 6),
-                              Text(
-                                recLabel,
-                                overflow: TextOverflow.ellipsis,
-                                style: TextStyle(
-                                  fontSize: 11,
-                                  fontWeight: FontWeight.w900,
-                                  color: isRecActive
-                                      ? AppTheme.redLive
-                                      : (isRecStopping
-                                            ? AppTheme.amberAccent
-                                            : Colors.white),
-                                  letterSpacing: 0.3,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
-
-                      const SizedBox(width: 8),
-
-                      // =======================================================
-                      // WSKAŹNIK TRYBU PRACY (SOLO / DUAL) ORAZ TELEMETRIA ŁĄCZA
-                      // =======================================================
-                      if (!isSingleMode) ...[
-                        InkWell(
-                          onTap: () {
-                            HapticFeedback.selectionClick();
-                            _showModeDetailsModal(
-                              context,
-                              isSingleMode,
-                              p2p,
-                              streamer,
-                              camera,
-                            );
-                          },
-                          borderRadius: BorderRadius.circular(8),
-                          child: Container(
-                            height: 38,
-                            padding: const EdgeInsets.symmetric(horizontal: 10),
-                            decoration: BoxDecoration(
-                              color:
-                                  p2p.connectionState ==
-                                      CameraConnectionState.connected
-                                  ? const Color(0xFF0A2219)
-                                  : const Color(0xFF2B1316),
-                              borderRadius: BorderRadius.circular(8),
-                              border: Border.all(
-                                color:
-                                    p2p.connectionState ==
-                                        CameraConnectionState.connected
-                                    ? AppTheme.greenLive.withValues(alpha: 0.7)
-                                    : Colors.redAccent.withValues(alpha: 0.8),
-                                width: 1.2,
-                              ),
-                            ),
-                            child: Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                PulseDot(
-                                  color:
-                                      p2p.connectionState ==
-                                          CameraConnectionState.connected
-                                      ? AppTheme.greenLive
-                                      : Colors.redAccent,
-                                  size: 7,
-                                ),
-                                const SizedBox(width: 6),
-                                Column(
-                                  mainAxisAlignment: MainAxisAlignment.center,
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    const Text(
-                                      'TRYB DUAL',
-                                      style: TextStyle(
-                                        fontSize: 9,
-                                        fontWeight: FontWeight.w900,
-                                        color: Colors.white,
-                                        letterSpacing: 0.4,
-                                      ),
-                                    ),
-                                    Text(
-                                      p2p.connectionState ==
-                                              CameraConnectionState.connected
-                                          ? 'PHONE A (${p2p.healthMetrics.latencyMs}ms)'
-                                          : 'ROZŁĄCZONO',
-                                      style: TextStyle(
-                                        fontSize: 8.5,
-                                        fontWeight: FontWeight.bold,
-                                        color:
-                                            p2p.connectionState ==
-                                                CameraConnectionState.connected
-                                            ? AppTheme.greenLive
-                                            : Colors.red.shade300,
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ],
-                            ),
-                          ),
-                        ),
-                        if (p2p.connectionState !=
-                            CameraConnectionState.connected) ...[
-                          const SizedBox(width: 5),
-                          ElevatedButton(
-                            onPressed: () {
-                              HapticFeedback.mediumImpact();
-                              _showEmergencySwitchToSoloDialog();
-                            },
-                            style: ElevatedButton.styleFrom(
-                              backgroundColor: AppTheme.amberAccent,
-                              foregroundColor: Colors.black,
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 8,
-                                vertical: 4,
-                              ),
-                              minimumSize: const Size(48, 38),
-                              shape: RoundedRectangleBorder(
-                                borderRadius: BorderRadius.circular(8),
-                              ),
-                            ),
-                            child: const Text(
-                              'SOLO',
-                              style: TextStyle(
-                                fontSize: 10,
-                                fontWeight: FontWeight.w900,
-                              ),
-                            ),
-                          ),
-                        ],
-                      ] else
-                        // W TRYBIE SINGLE PHONE: TRYB SOLO HUD PILL
-                        InkWell(
-                          onTap: () {
-                            HapticFeedback.selectionClick();
-                            _showModeDetailsModal(
-                              context,
-                              isSingleMode,
-                              p2p,
-                              streamer,
-                              camera,
-                            );
-                          },
-                          borderRadius: BorderRadius.circular(8),
-                          child: Container(
-                            height: 38,
-                            padding: const EdgeInsets.symmetric(horizontal: 10),
-                            decoration: BoxDecoration(
-                              color: const Color(0xFF0F2332),
-                              borderRadius: BorderRadius.circular(8),
-                              border: Border.all(
-                                color: AppTheme.cyanAccent.withValues(
-                                  alpha: 0.7,
-                                ),
-                                width: 1.2,
-                              ),
-                            ),
-                            child: Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                const PulseDot(
-                                  color: AppTheme.cyanAccent,
-                                  size: 7,
-                                ),
-                                const SizedBox(width: 6),
-                                Column(
-                                  mainAxisAlignment: MainAxisAlignment.center,
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    const Text(
-                                      'TRYB SOLO',
-                                      style: TextStyle(
-                                        fontSize: 9,
-                                        fontWeight: FontWeight.w900,
-                                        color: AppTheme.cyanAccent,
-                                        letterSpacing: 0.4,
-                                      ),
-                                    ),
-                                    Text(
-                                      'KAMERA ${camera.settings.resolution.label}',
-                                      style: const TextStyle(
-                                        fontSize: 8.5,
-                                        fontWeight: FontWeight.bold,
-                                        color: Colors.white70,
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ],
-                            ),
-                          ),
-                        ),
-
-                      // WSKAŹNIK PRACY LOKALNEJ KAMERY W TLE (JEŚLI NAGRYWA NA PHONE B)
-                      if (camera.isRecording && !isSingleMode) ...[
-                        const SizedBox(width: 6),
-                        InkWell(
-                          onTap: () => context.push(AppRouter.cameraRoute),
-                          borderRadius: BorderRadius.circular(8),
-                          child: Container(
-                            height: 38,
-                            padding: const EdgeInsets.symmetric(horizontal: 8),
-                            decoration: BoxDecoration(
-                              color: AppTheme.redLive.withValues(alpha: 0.25),
-                              borderRadius: BorderRadius.circular(8),
-                              border: Border.all(color: AppTheme.redLive),
-                            ),
-                            child: Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                const Icon(
-                                  Icons.fiber_manual_record,
-                                  color: AppTheme.redLive,
-                                  size: 10,
-                                ),
-                                const SizedBox(width: 4),
-                                Text(
-                                  _formatDuration(camera.masterRecDuration),
-                                  style: const TextStyle(
-                                    fontSize: 10,
-                                    fontWeight: FontWeight.w900,
-                                    color: AppTheme.redLive,
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                        ),
-                      ],
-                    ],
-                  ),
-                ),
-              ),
-            ),
-          ],
+  void _onToggleAudioMute(
+    StreamerProvider streamer,
+    P2PConnectionProvider p2p,
+  ) {
+    final nextMuted = !streamer.isAudioMuted;
+    streamer.toggleAudioMuted(nextMuted);
+    if (!p2p.isSinglePhoneMode) {
+      unawaited(
+        p2p.sendCameraCommand(
+          CameraControlPayload(isAudioMuted: nextMuted),
         ),
       );
     }
+  }
 
-    // WIDOK W POZIOMIE (LANDSCAPE): JEDNORZĘDOWY, DUŻE WYGODNE PRZYCISKI
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-      decoration: BoxDecoration(
-        color: isOutdoor ? Colors.black : const Color(0xE60A0E17),
-        border: const Border(bottom: BorderSide(color: Colors.white10)),
-      ),
+  Widget _buildUnifiedLandscapeSplitView({
+    required BuildContext context,
+    required MatchProvider match,
+    required StreamerProvider streamer,
+    required CameraProvider camera,
+    required P2PConnectionProvider p2p,
+    required bool isOutdoor,
+  }) {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(8, 6, 8, 6),
       child: LayoutBuilder(
-        builder: (context, constraints) => SingleChildScrollView(
-          scrollDirection: Axis.horizontal,
-          child: ConstrainedBox(
-            constraints: BoxConstraints(minWidth: constraints.maxWidth),
-            child: Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                // LEWA SEKCJA
-                Row(
-                  mainAxisSize: MainAxisSize.min,
+        builder: (context, constraints) {
+          final leftWidth = (constraints.maxWidth * 0.34).clamp(185.0, 320.0);
+          return Row(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              // LEWA KOLUMNA: PiP 16:9 + DEDYKOWANY PASEK KAMERY I NAKŁADKI
+              SizedBox(
+                width: leftWidth,
+                child: Column(
                   children: [
-                    // PRZYCISK WYJŚCIA DO MENU GŁÓWNEGO
+                    Expanded(
+                      child: Container(
+                        decoration: BoxDecoration(
+                          color: Colors.black,
+                          borderRadius: BorderRadius.circular(12),
+                          border: Border.all(color: Colors.white24, width: 1.2),
+                        ),
+                        clipBehavior: Clip.antiAlias,
+                        child: Stack(
+                          fit: StackFit.expand,
+                          children: [
+                            Center(
+                              child: _buildBroadcastStreamView(
+                                context: context,
+                                match: match,
+                                camera: camera,
+                                streamer: streamer,
+                                p2p: p2p,
+                                isOutdoor: isOutdoor,
+                                isPortrait: false,
+                                isMiniPreview: true,
+                              ),
+                            ),
+                            Positioned(
+                              top: 6,
+                              right: 6,
+                              child: Tooltip(
+                                message: 'Pełny podgląd wideo',
+                                child: InkWell(
+                                  onTap: () {
+                                    HapticFeedback.selectionClick();
+                                    setState(() {
+                                      _isLandscapeFullScreenPreview = true;
+                                    });
+                                  },
+                                  borderRadius: BorderRadius.circular(16),
+                                  child: Container(
+                                    padding: const EdgeInsets.all(5),
+                                    decoration: BoxDecoration(
+                                      color: Colors.black.withValues(alpha: 0.72),
+                                      shape: BoxShape.circle,
+                                      border: Border.all(color: Colors.white30),
+                                    ),
+                                    child: const Icon(
+                                      Icons.fullscreen_rounded,
+                                      size: 16,
+                                      color: Colors.white,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    ClipRRect(
+                      borderRadius: BorderRadius.circular(10),
+                      child: _buildUnifiedCameraQuickStrip(
+                        context: context,
+                        match: match,
+                        camera: camera,
+                        streamer: streamer,
+                        p2p: p2p,
+                        isOutdoor: isOutdoor,
+                        compact: true,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+
+              const SizedBox(width: 8),
+
+              // PRAWA KOLUMNA: PEŁNY ZUNIFIKOWANY KOKPIT SĘDZIEGO (100% PARYTETU Z PORTRAIT)
+              Expanded(
+                child: _buildTactileScorePadWidget(
+                  context,
+                  match,
+                  isOutdoor,
+                  isCompactLandscape: true,
+                ),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+  }
+
+  Widget _buildUnifiedLandscapeFullscreenPreview({
+    required BuildContext context,
+    required MatchProvider match,
+    required CameraProvider camera,
+    required StreamerProvider streamer,
+    required P2PConnectionProvider p2p,
+    required bool isOutdoor,
+  }) {
+    return Column(
+      children: [
+        Container(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+          color: Colors.black87,
+          child: LayoutBuilder(
+            builder: (context, constraints) => SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: ConstrainedBox(
+                constraints: BoxConstraints(minWidth: constraints.maxWidth),
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
                     InkWell(
                       onTap: () {
-                        if (context.canPop()) {
-                          context.pop();
-                        } else {
-                          context.go(AppRouter.initialRoute);
-                        }
+                        HapticFeedback.selectionClick();
+                        setState(() {
+                          _isLandscapeFullScreenPreview = false;
+                        });
                       },
-                      borderRadius: BorderRadius.circular(6),
+                      borderRadius: BorderRadius.circular(18),
                       child: Container(
                         padding: const EdgeInsets.symmetric(
-                          horizontal: 10,
+                          horizontal: 12,
                           vertical: 5,
                         ),
                         decoration: BoxDecoration(
                           color: Colors.white12,
-                          borderRadius: BorderRadius.circular(6),
-                          border: Border.all(color: Colors.white24),
+                          borderRadius: BorderRadius.circular(18),
+                          border: Border.all(color: Colors.white30),
                         ),
                         child: const Row(
                           mainAxisSize: MainAxisSize.min,
                           children: [
                             Icon(
-                              Icons.arrow_back_ios_new,
+                              Icons.fullscreen_exit,
+                              size: 15,
                               color: Colors.white,
-                              size: 11,
                             ),
-                            SizedBox(width: 4),
+                            SizedBox(width: 5),
                             Text(
-                              'MENU',
+                              'ZAMKNIJ PEŁNY EKRAN',
                               style: TextStyle(
-                                fontSize: 11,
-                                fontWeight: FontWeight.bold,
                                 color: Colors.white,
+                                fontSize: 10.5,
+                                fontWeight: FontWeight.bold,
                               ),
                             ),
                           ],
                         ),
                       ),
                     ),
-
                     const SizedBox(width: 8),
-
-                    // WSKAŹNIK PRACY LOKALNEJ KAMERY W TLE
-                    if (camera.isRecording) ...[
-                      InkWell(
-                        onTap: isSingleMode
-                            ? () => setState(
-                                () => _isControlsHidden = !_isControlsHidden,
-                              )
-                            : () => context.push(AppRouter.cameraRoute),
-                        borderRadius: BorderRadius.circular(6),
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 8,
-                            vertical: 5,
-                          ),
-                          decoration: BoxDecoration(
-                            color: AppTheme.redLive.withValues(alpha: 0.25),
-                            borderRadius: BorderRadius.circular(6),
-                            border: Border.all(color: AppTheme.redLive),
-                          ),
-                          child: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              const Icon(
-                                Icons.fiber_manual_record,
-                                color: AppTheme.redLive,
-                                size: 9,
-                              ),
-                              const SizedBox(width: 4),
-                              Text(
-                                'REC W TLE: ${_formatDuration(camera.masterRecDuration)}',
-                                style: const TextStyle(
-                                  fontSize: 10,
-                                  fontWeight: FontWeight.w900,
-                                  color: AppTheme.redLive,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                    ],
-
-                    // PRZYCISK START / STOP LIVE BROADCAST
-                    InkWell(
-                      onTap: () async {
-                        HapticFeedback.heavyImpact();
-                        await _onToggleLiveStream(
-                          context,
-                          streamer,
-                          context.read<MatchProvider>(),
-                        );
-                      },
-                      onLongPress: () {
-                        HapticFeedback.mediumImpact();
-                        _openStreamSettings(context);
-                      },
-                      borderRadius: BorderRadius.circular(6),
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 10,
-                          vertical: 5,
-                        ),
-                        decoration: BoxDecoration(
-                          color: isLive
-                              ? AppTheme.redLive.withValues(alpha: 0.2)
-                              : Colors.white10,
-                          borderRadius: BorderRadius.circular(6),
-                          border: Border.all(
-                            color: isLive ? AppTheme.redLive : Colors.white24,
-                          ),
-                        ),
-                        child: Row(
-                          children: [
-                            Container(
-                              width: 8,
-                              height: 8,
-                              decoration: BoxDecoration(
-                                color: isLive
-                                    ? AppTheme.redLive
-                                    : const Color(0xFF616161),
-                                shape: BoxShape.circle,
-                                boxShadow: [
-                                  if (isLive)
-                                    const BoxShadow(
-                                      color: AppTheme.redLive,
-                                      blurRadius: 6,
-                                    ),
-                                ],
-                              ),
-                            ),
-                            const SizedBox(width: 5),
-                            Text(
-                              isLive ? 'LIVE' : 'START LIVE',
-                              style: TextStyle(
-                                fontSize: 11,
-                                fontWeight: FontWeight.w900,
-                                color: isLive
-                                    ? AppTheme.redLive
-                                    : Colors.white70,
-                                letterSpacing: 0.3,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-
-                    const SizedBox(width: 8),
-
-                    // PRZYCISK START / STOP REC
-                    InkWell(
-                      onTap: isRecStopping
-                          ? null
-                          : () {
-                              HapticFeedback.mediumImpact();
-                              _handleToggleRecording(context);
-                            },
-                      borderRadius: BorderRadius.circular(6),
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 10,
-                          vertical: 5,
-                        ),
-                        decoration: BoxDecoration(
-                          color: isRecActive
-                              ? AppTheme.redLive.withValues(alpha: 0.25)
-                              : (isRecStopping
-                                    ? Colors.amber.withValues(alpha: 0.2)
-                                    : Colors.white10),
-                          borderRadius: BorderRadius.circular(6),
-                          border: Border.all(
-                            color: isRecActive
-                                ? AppTheme.redLive
-                                : (isRecStopping
-                                      ? AppTheme.amberAccent
-                                      : Colors.white24),
-                            width: isRecActive ? 1.5 : 1,
-                          ),
-                        ),
-                        child: Row(
-                          children: [
-                            Container(
-                              width: 7,
-                              height: 7,
-                              decoration: BoxDecoration(
-                                color: isRecActive
-                                    ? AppTheme.redLive
-                                    : (isRecStopping
-                                          ? AppTheme.amberAccent
-                                          : Colors.white38),
-                                shape: BoxShape.circle,
-                                boxShadow: [
-                                  if (isRecActive)
-                                    const BoxShadow(
-                                      color: AppTheme.redLive,
-                                      blurRadius: 4,
-                                    ),
-                                ],
-                              ),
-                            ),
-                            const SizedBox(width: 5),
-                            Text(
-                              recLabel,
-                              style: TextStyle(
-                                fontSize: 11,
-                                fontWeight: FontWeight.w900,
-                                color: isRecActive
-                                    ? AppTheme.redLive
-                                    : (isRecStopping
-                                          ? AppTheme.amberAccent
-                                          : Colors.white70),
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-
-                    const SizedBox(width: 8),
-                    const Text(
-                      '|',
-                      style: TextStyle(color: Colors.white24, fontSize: 12),
-                    ),
-                    const SizedBox(width: 8),
-
-                    // =======================================================
-                    // WSKAŹNIK TRYBU PRACY (SOLO / DUAL) W POZIOMIE
-                    // =======================================================
-                    if (p2p.currentRole != DeviceRole.singlePhoneAllInOne) ...[
-                      InkWell(
-                        onTap: () {
-                          HapticFeedback.selectionClick();
-                          _showModeDetailsModal(
-                            context,
-                            false,
-                            p2p,
-                            streamer,
-                            camera,
-                          );
-                        },
-                        borderRadius: BorderRadius.circular(6),
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 8,
-                            vertical: 4,
-                          ),
-                          decoration: BoxDecoration(
-                            color:
-                                p2p.connectionState ==
-                                    CameraConnectionState.connected
-                                ? AppTheme.greenLive.withValues(alpha: 0.15)
-                                : Colors.red.withValues(alpha: 0.15),
-                            borderRadius: BorderRadius.circular(6),
-                            border: Border.all(
-                              color:
-                                  p2p.connectionState ==
-                                      CameraConnectionState.connected
-                                  ? AppTheme.greenLive
-                                  : Colors.redAccent,
-                              width: 1,
-                            ),
-                          ),
-                          child: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              PulseDot(
-                                color:
-                                    p2p.connectionState ==
-                                        CameraConnectionState.connected
-                                    ? AppTheme.greenLive
-                                    : Colors.redAccent,
-                                size: 6,
-                              ),
-                              const SizedBox(width: 5),
-                              Text(
-                                p2p.connectionState ==
-                                        CameraConnectionState.connected
-                                    ? 'TRYB DUAL • PHONE A (${p2p.healthMetrics.latencyMs}ms)'
-                                    : 'TRYB DUAL • ROZŁĄCZONO',
-                                style: TextStyle(
-                                  fontSize: 10,
-                                  fontWeight: FontWeight.bold,
-                                  color:
-                                      p2p.connectionState ==
-                                          CameraConnectionState.connected
-                                      ? AppTheme.greenLive
-                                      : Colors.redAccent,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
-                      if (p2p.connectionState !=
-                          CameraConnectionState.connected) ...[
-                        const SizedBox(width: 6),
-                        ElevatedButton(
-                          onPressed: () {
-                            HapticFeedback.mediumImpact();
-                            _showEmergencySwitchToSoloDialog();
-                          },
-                          style: ElevatedButton.styleFrom(
-                            backgroundColor: AppTheme.amberAccent,
-                            foregroundColor: Colors.black,
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 8,
-                              vertical: 2,
-                            ),
-                            minimumSize: const Size(48, 26),
-                            shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(6),
-                            ),
-                          ),
-                          child: const Text(
-                            'SOLO',
-                            style: TextStyle(
-                              fontSize: 10,
-                              fontWeight: FontWeight.w900,
-                            ),
-                          ),
-                        ),
-                      ],
-                    ] else
-                      InkWell(
-                        onTap: () {
-                          HapticFeedback.selectionClick();
-                          _showModeDetailsModal(
-                            context,
-                            true,
-                            p2p,
-                            streamer,
-                            camera,
-                          );
-                        },
-                        borderRadius: BorderRadius.circular(6),
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 8,
-                            vertical: 4,
-                          ),
-                          decoration: BoxDecoration(
-                            color: AppTheme.cyanAccent.withValues(alpha: 0.15),
-                            borderRadius: BorderRadius.circular(6),
-                            border: Border.all(
-                              color: AppTheme.cyanAccent.withValues(alpha: 0.6),
-                              width: 1,
-                            ),
-                          ),
-                          child: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              const PulseDot(
-                                color: AppTheme.cyanAccent,
-                                size: 6,
-                              ),
-                              const SizedBox(width: 5),
-                              Text(
-                                'TRYB SOLO • LOKALNA (${camera.settings.resolution.label})',
-                                style: const TextStyle(
-                                  fontSize: 10,
-                                  fontWeight: FontWeight.bold,
-                                  color: AppTheme.cyanAccent,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
-                  ],
-                ),
-
-                // PRAWA SEKCJA
-                Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    // PRZYCISK SZYBKIEGO UKRYWANIA / POKAZYWANIA STEROWANIA
-                    InkWell(
-                      onTap: () {
-                        HapticFeedback.selectionClick();
-                        setState(() {
-                          _isControlsHidden = !_isControlsHidden;
-                        });
-                      },
-                      borderRadius: BorderRadius.circular(6),
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 8,
-                          vertical: 4,
-                        ),
-                        decoration: BoxDecoration(
-                          color: _isControlsHidden
-                              ? AppTheme.amberAccent
-                              : Colors.white12,
-                          borderRadius: BorderRadius.circular(6),
-                          border: Border.all(
-                            color: _isControlsHidden
-                                ? AppTheme.amberAccent
-                                : Colors.white24,
-                          ),
-                        ),
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Icon(
-                              _isControlsHidden
-                                  ? Icons.sports_volleyball
-                                  : Icons.visibility_outlined,
-                              size: 13,
-                              color: _isControlsHidden
-                                  ? Colors.black
-                                  : Colors.white,
-                            ),
-                            const SizedBox(width: 4),
-                            Text(
-                              _isControlsHidden ? 'KOKPIT' : 'WIDOK STRUMIENIA',
-                              style: TextStyle(
-                                fontSize: 10,
-                                fontWeight: FontWeight.w900,
-                                color: _isControlsHidden
-                                    ? Colors.black
-                                    : Colors.white,
-                                letterSpacing: 0.3,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-
-                    const SizedBox(width: 6),
-
-                    // PRZYCISK USTAWIENIA TRANSMISJI RTMP / YOUTUBE
-                    IconButton(
-                      padding: EdgeInsets.zero,
-                      constraints: const BoxConstraints(
-                        minWidth: 28,
-                        minHeight: 28,
-                      ),
-                      icon: const Icon(
-                        Icons.stream,
-                        size: 16,
-                        color: AppTheme.amberAccent,
-                      ),
-                      tooltip: 'Ustawienia Transmisji RTMP / YouTube Live',
-                      onPressed: () => _openStreamSettings(context),
-                    ),
-
-                    // PRZYCISK PARAMETRY WIDEO
-                    IconButton(
-                      padding: EdgeInsets.zero,
-                      constraints: const BoxConstraints(
-                        minWidth: 28,
-                        minHeight: 28,
-                      ),
-                      icon: const Icon(
-                        Icons.tune,
-                        size: 16,
-                        color: AppTheme.cyanAccent,
-                      ),
-                      tooltip: 'Parametry Zapisu Wideo i Kodera',
-                      onPressed: () => _openVideoSettings(context),
-                    ),
-
-                    // TOGGLE OUTDOOR HIGH CONTRAST
-                    IconButton(
-                      padding: EdgeInsets.zero,
-                      constraints: const BoxConstraints(
-                        minWidth: 28,
-                        minHeight: 28,
-                      ),
-                      icon: Icon(
-                        isOutdoor ? Icons.wb_sunny : Icons.wb_sunny_outlined,
-                        size: 16,
-                        color: isOutdoor
-                            ? AppTheme.amberAccent
-                            : Colors.white54,
-                      ),
-                      tooltip: 'Tryb Pełne Słońce (High Contrast)',
-                      onPressed: () {
-                        HapticFeedback.selectionClick();
-                        match.toggleOutdoorMode();
-                      },
-                    ),
-
-                    // TOGGLE SCREEN LOCK (GHOST TOUCH PREVENTION)
-                    IconButton(
-                      padding: EdgeInsets.zero,
-                      constraints: const BoxConstraints(
-                        minWidth: 28,
-                        minHeight: 28,
-                      ),
-                      icon: const Icon(
-                        Icons.lock_outline,
-                        size: 16,
-                        color: Colors.white70,
-                      ),
-                      tooltip: 'Zablokuj Ekran Sędziego',
-                      onPressed: () {
-                        HapticFeedback.mediumImpact();
-                        match.toggleScreenLock();
-                      },
-                    ),
-
-                    const SizedBox(width: 2),
-                    const Icon(
-                      Icons.battery_5_bar,
-                      size: 14,
-                      color: AppTheme.greenLive,
-                    ),
-                    const SizedBox(width: 2),
-                    const Text(
-                      '88%',
-                      style: TextStyle(
-                        fontSize: 10,
-                        fontWeight: FontWeight.bold,
-                        color: Colors.white70,
-                      ),
+                    MatchTimerPill(
+                      formattedDuration: match.formattedMatchDuration,
+                      duration: match.matchDuration,
+                      isRunning: match.isMatchTimerRunning,
+                      onToggle: () => _onToggleMatchTimer(context, match, p2p),
+                      onReset: () => _onResetMatchTimer(context, match, p2p),
+                      compact: true,
+                      isOutdoor: isOutdoor,
                     ),
                   ],
                 ),
-              ],
+              ),
             ),
           ),
         ),
-      ),
+        Expanded(
+          child: Center(
+            child: _buildBroadcastStreamView(
+              context: context,
+              match: match,
+              camera: camera,
+              streamer: streamer,
+              p2p: p2p,
+              isOutdoor: isOutdoor,
+              isPortrait: false,
+            ),
+          ),
+        ),
+        _buildUnifiedCameraQuickStrip(
+          context: context,
+          match: match,
+          camera: camera,
+          streamer: streamer,
+          p2p: p2p,
+          isOutdoor: isOutdoor,
+          compact: true,
+        ),
+      ],
     );
   }
 
@@ -2867,8 +2072,19 @@ class _PhoneBScorerScreenState extends State<PhoneBScorerScreen>
   double _resolveActiveStreamAspectRatio(
     CameraProvider camera,
     P2PConnectionProvider p2p,
-    bool isPortrait,
-  ) {
+    bool isPortrait, {
+    Uint8List? remoteFrame,
+  }) {
+    if (!p2p.isSinglePhoneMode) {
+      final frame = remoteFrame ?? p2p.currentVideoFrame;
+      if (frame != null) {
+        final parsed = CameraFrameConverter.readJpegAspectRatio(frame);
+        if (parsed != null && parsed > 0.2 && parsed < 5.0) {
+          return parsed;
+        }
+      }
+      return isPortrait ? (9.0 / 16.0) : (16.0 / 9.0);
+    }
     if (_showLocalCameraPreview &&
         camera.isCameraInitialized &&
         camera.cameraController != null &&
@@ -2878,9 +2094,9 @@ class _PhoneBScorerScreenState extends State<PhoneBScorerScreen>
       final double pHeight = previewSize?.height ?? 1080.0;
       final double sensorLong = pWidth > pHeight ? pWidth : pHeight;
       final double sensorShort = pWidth > pHeight ? pHeight : pWidth;
-      return sensorLong / sensorShort;
+      return isPortrait ? (sensorShort / sensorLong) : (sensorLong / sensorShort);
     }
-    return 16.0 / 9.0;
+    return isPortrait ? (9.0 / 16.0) : (16.0 / 9.0);
   }
 
   Widget _buildBroadcastStreamView({
@@ -2894,21 +2110,11 @@ class _PhoneBScorerScreenState extends State<PhoneBScorerScreen>
     bool isMiniPreview = false,
     double topOffset = 0.0,
   }) {
-    final activeStreamAspectRatio = _resolveActiveStreamAspectRatio(
-      camera,
-      p2p,
-      isPortrait,
-    );
     final isStreamingLive = p2p.isSinglePhoneMode
         ? (streamer.streamingState == StreamingState.live ||
               streamer.streamingState == StreamingState.connecting ||
               streamer.streamingState == StreamingState.reconnecting)
-        : (p2p.phoneAStatus?.isStreaming ?? false);
-    final hasActiveCameraOrRemoteLink =
-        (p2p.currentRole == DeviceRole.singlePhoneAllInOne &&
-            (camera.isCameraInitialized || isStreamingLive)) ||
-        (!p2p.isSinglePhoneMode &&
-            p2p.connectionState == CameraConnectionState.connected);
+        : (p2p.isRemoteStreamLive || p2p.isRemoteStreamConnecting);
 
     return GestureDetector(
       onTap: () {
@@ -2943,45 +2149,125 @@ class _PhoneBScorerScreenState extends State<PhoneBScorerScreen>
                       isOutdoor,
                       isPortrait,
                     ),
-                    // Gdy natywny RootEncoder strumieniuje z własną teksturą OpenGL,
-                    // tablica wyników jest już wpalona sprzętowo w teksturę podglądu,
-                    // więc unikamy podwójnego nakładania w tym samym kadrze.
+                    // Gdy natywny RootEncoder strumieniuje z własną teksturą OpenGL (Solo)
+                    // lub gdy Phone A przesyła klatki z wpaloną sprzętowo tablicą (Dual LIVE),
+                    // unikamy podwójnego nakładania tablicy wyników w tym samym kadrze.
                     Positioned.fill(
-                      child: Visibility(
-                        visible:
-                            streamer.isOverlayVisible &&
-                            !(isStreamingLive &&
-                                p2p.isSinglePhoneMode &&
-                                streamer.previewTextureId != null &&
-                                _showLocalCameraPreview),
-                        maintainState: true,
-                        maintainAnimation: true,
-                        maintainSize: false,
-                        child: IgnorePointer(
-                          child: ScoreboardOverlay(
-                            session: match.session,
-                          style: streamer.scoreboardStyle,
-                          anchorPosition: streamer.scoreboardAnchorPosition,
-                          targetAspectRatio: activeStreamAspectRatio,
-                          isTimeoutActive: match.isTimeoutActive,
-                          timeoutSeconds: match.timeoutSecondsRemaining,
-                          timeoutTeam: match.timeoutCallingTeam,
-                          showServeIndicator: streamer.showServeIndicator,
-                          activeSpecialEvent: match.activeSpecialEvent,
-                          matchDuration: match.matchDuration,
-                          useThreeLetterAcronyms:
-                              streamer.useThreeLetterAcronyms,
-                          topOffset: topOffset,
-                        ),
-                      ),
+                      child: ValueListenableBuilder<Uint8List?>(
+                        valueListenable: p2p.videoFrameNotifier,
+                        builder: (context, remoteFrame, _) {
+                          final activeStreamAspectRatio =
+                              _resolveActiveStreamAspectRatio(
+                                camera,
+                                p2p,
+                                isPortrait,
+                                remoteFrame: remoteFrame,
+                              );
+                          final bool hasRemoteBurnedLiveFrame =
+                              !p2p.isSinglePhoneMode &&
+                              p2p.isRemoteStreamLive &&
+                              remoteFrame != null &&
+                              _showLocalCameraPreview;
+                          final bool hasSoloNativeBurnedTexture =
+                              isStreamingLive &&
+                              p2p.isSinglePhoneMode &&
+                              streamer.previewTextureId != null &&
+                              _showLocalCameraPreview;
+                          return Visibility(
+                            visible:
+                                streamer.isOverlayVisible &&
+                                !hasSoloNativeBurnedTexture &&
+                                !hasRemoteBurnedLiveFrame,
+                            maintainState: true,
+                            maintainAnimation: true,
+                            maintainSize: false,
+                            child: IgnorePointer(
+                              child: ScoreboardOverlay(
+                                session: match.session,
+                                style: streamer.scoreboardStyle,
+                                anchorPosition:
+                                    streamer.scoreboardAnchorPosition,
+                                targetAspectRatio: activeStreamAspectRatio,
+                                isTimeoutActive: match.isTimeoutActive,
+                                timeoutSeconds: match.timeoutSecondsRemaining,
+                                timeoutTeam: match.timeoutCallingTeam,
+                                showServeIndicator: streamer.showServeIndicator,
+                                activeSpecialEvent: match.activeSpecialEvent,
+                                matchDuration: match.matchDuration,
+                                useThreeLetterAcronyms:
+                                    streamer.useThreeLetterAcronyms,
+                                topOffset: topOffset,
+                              ),
+                            ),
+                          );
+                        },
                       ),
                     ),
                   ],
                 ),
               ),
 
-              // Telemetry is intentionally outside the encoded program frame.
-              if (!isMiniPreview && (isPortrait || _isControlsHidden))
+              // Telemetry & mute alert are intentionally outside the encoded program frame.
+              if (streamer.isAudioMuted)
+                Positioned(
+                  top: isMiniPreview ? 6 : 8,
+                  left: isMiniPreview ? 6 : 10,
+                  child: Semantics(
+                    button: true,
+                    label: 'Mikrofon wyciszony, dotknij aby przywrócić dźwięk',
+                    child: InkWell(
+                      onTap: () {
+                        HapticFeedback.heavyImpact();
+                        _onToggleAudioMute(streamer, p2p);
+                      },
+                      borderRadius: BorderRadius.circular(14),
+                      child: Container(
+                        padding: EdgeInsets.symmetric(
+                          horizontal: isMiniPreview ? 7 : 10,
+                          vertical: isMiniPreview ? 3 : 5,
+                        ),
+                        decoration: BoxDecoration(
+                          color: AppTheme.redLive.withValues(alpha: 0.9),
+                          borderRadius: BorderRadius.circular(14),
+                          border: Border.all(
+                            color: Colors.white.withValues(alpha: 0.75),
+                            width: 1,
+                          ),
+                          boxShadow: [
+                            BoxShadow(
+                              color: Colors.black.withValues(alpha: 0.55),
+                              blurRadius: 6,
+                            ),
+                          ],
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(
+                              Icons.mic_off_rounded,
+                              color: Colors.white,
+                              size: isMiniPreview ? 12 : 14,
+                            ),
+                            const SizedBox(width: 4),
+                            Text(
+                              isMiniPreview
+                                  ? 'MIC OFF'
+                                  : 'MIKROFON WYCISZONY • WŁĄCZ',
+                              style: TextStyle(
+                                color: Colors.white,
+                                fontSize: isMiniPreview ? 9 : 10,
+                                fontWeight: FontWeight.w900,
+                                letterSpacing: 0.3,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+
+              if (!isMiniPreview && _isControlsHidden)
                 Positioned(
                   bottom: 6,
                   left: isPortrait ? 10 : 16,
@@ -2992,198 +2278,6 @@ class _PhoneBScorerScreenState extends State<PhoneBScorerScreen>
                     streamer,
                     p2p,
                     isPortrait: isPortrait,
-                  ),
-                ),
-
-              // Pływający pasek sterowania kamerą i nakładką (Tryb Solo oraz Zdalny Tryb Duo)
-              if (!isMiniPreview && isPortrait && hasActiveCameraOrRemoteLink)
-                Positioned(
-                  top: isPortrait ? 8 : 12,
-                  right: 10,
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      // Szybki przełącznik widoczności nakładki (Overlay ON/OFF)
-                      InkWell(
-                        onTap: () {
-                          HapticFeedback.selectionClick();
-                          final nextVis = !streamer.isOverlayVisible;
-                          streamer.toggleOverlayVisibility(nextVis);
-                          if (!p2p.isSinglePhoneMode) {
-                            unawaited(
-                              p2p.sendUpdateOverlayConfig(
-                                streamer.buildOverlayBurnInState(match.session),
-                                useThreeLetterAcronyms:
-                                    streamer.useThreeLetterAcronyms,
-                                showServeIndicator: streamer.showServeIndicator,
-                                showTimeoutCountdown:
-                                    streamer.showTimeoutCountdown,
-                              ),
-                            );
-                          }
-                        },
-                        borderRadius: BorderRadius.circular(16),
-                        child: Container(
-                          padding: const EdgeInsets.all(5),
-                          decoration: BoxDecoration(
-                            color: streamer.isOverlayVisible
-                                ? AppTheme.cyanAccent.withValues(alpha: 0.25)
-                                : Colors.black.withValues(alpha: 0.65),
-                            borderRadius: BorderRadius.circular(16),
-                            border: Border.all(
-                              color: streamer.isOverlayVisible
-                                  ? AppTheme.cyanAccent
-                                  : Colors.white24,
-                            ),
-                          ),
-                          child: Icon(
-                            streamer.isOverlayVisible
-                                ? Icons.layers
-                                : Icons.layers_clear,
-                            color: streamer.isOverlayVisible
-                                ? AppTheme.cyanAccent
-                                : Colors.white54,
-                            size: 15,
-                          ),
-                        ),
-                      ),
-                      const SizedBox(width: 5),
-
-                      // Przełącznik kamery Tył / Przód (obsługuje lokalny CameraX, natywny RootEncoder i zdalny Phone A)
-                      if (!p2p.isSinglePhoneMode ||
-                          camera.availableCamerasList.length > 1 ||
-                          isStreamingLive)
-                        InkWell(
-                          onTap: () async {
-                            HapticFeedback.selectionClick();
-                            if (!p2p.isSinglePhoneMode) {
-                              await p2p.sendUpdateCameraConfig(
-                                camera.settings,
-                                switchLensDirection: true,
-                              );
-                            } else if (isStreamingLive) {
-                              await NativeStreamBurnerBridge().switchCamera();
-                            } else {
-                              await camera.switchCamera();
-                            }
-                          },
-                          borderRadius: BorderRadius.circular(16),
-                          child: Container(
-                            padding: const EdgeInsets.all(5),
-                            decoration: BoxDecoration(
-                              color: Colors.black.withValues(alpha: 0.65),
-                              borderRadius: BorderRadius.circular(16),
-                              border: Border.all(color: Colors.white24),
-                            ),
-                            child: const Icon(
-                              Icons.flip_camera_android,
-                              color: Colors.white,
-                              size: 15,
-                            ),
-                          ),
-                        ),
-                      const SizedBox(width: 5),
-
-                      // Włącznik latarki / doświetlenia
-                      if (!p2p.isSinglePhoneMode ||
-                          camera.isCameraInitialized) ...[
-                        InkWell(
-                          onTap: () async {
-                            HapticFeedback.selectionClick();
-                            await camera.toggleTorch();
-                            if (!p2p.isSinglePhoneMode) {
-                              await p2p.sendUpdateCameraConfig(
-                                camera.settings,
-                                torchOn: camera.isTorchOn,
-                              );
-                            }
-                          },
-                          borderRadius: BorderRadius.circular(16),
-                          child: Container(
-                            padding: const EdgeInsets.all(5),
-                            decoration: BoxDecoration(
-                              color: camera.isTorchOn
-                                  ? AppTheme.amberAccent
-                                  : Colors.black.withValues(alpha: 0.65),
-                              borderRadius: BorderRadius.circular(16),
-                              border: Border.all(
-                                color: camera.isTorchOn
-                                    ? AppTheme.amberAccent
-                                    : Colors.white24,
-                              ),
-                            ),
-                            child: Icon(
-                              camera.isTorchOn
-                                  ? Icons.flash_on
-                                  : Icons.flash_off,
-                              color: camera.isTorchOn
-                                  ? Colors.black
-                                  : Colors.white70,
-                              size: 15,
-                            ),
-                          ),
-                        ),
-                        const SizedBox(width: 5),
-                      ],
-
-                      // Szybki wybór trybu nagrywania (RAW / PROG / DUAL)
-                      InkWell(
-                        onTap: () {
-                          HapticFeedback.selectionClick();
-                          final current = camera.recordingType;
-                          final next =
-                              current == RecordingType.programWithScoreboard
-                              ? RecordingType.rawCamera
-                              : (current == RecordingType.rawCamera
-                                    ? RecordingType.dual
-                                    : RecordingType.programWithScoreboard);
-                          camera.setRecordingType(next);
-                        },
-                        borderRadius: BorderRadius.circular(12),
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 7,
-                            vertical: 4,
-                          ),
-                          decoration: BoxDecoration(
-                            color: Colors.black.withValues(alpha: 0.75),
-                            borderRadius: BorderRadius.circular(12),
-                            border: Border.all(
-                              color: AppTheme.amberAccent,
-                              width: 1.2,
-                            ),
-                          ),
-                          child: Text(
-                            camera.recordingType.shortLabel,
-                            style: const TextStyle(
-                              fontSize: 9.5,
-                              fontWeight: FontWeight.w900,
-                              color: AppTheme.amberAccent,
-                              letterSpacing: 0.4,
-                            ),
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-
-              // Paski szybkiego zoomu (Tryb Solo oraz Zdalny Tryb Duo)
-              if (hasActiveCameraOrRemoteLink)
-                Positioned(
-                  top: isPortrait ? 40 : 48,
-                  right: 10,
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      if (!p2p.isSinglePhoneMode ||
-                          camera.settings.minZoomLevel < 1.0)
-                        _buildQuickZoomPill(camera, 0.6, '0.6x', p2p: p2p),
-                      _buildQuickZoomPill(camera, 1.0, '1x', p2p: p2p),
-                      if (!p2p.isSinglePhoneMode ||
-                          camera.settings.maxZoomLevel >= 2.0)
-                        _buildQuickZoomPill(camera, 2.0, '2x', p2p: p2p),
-                    ],
                   ),
                 ),
             ],
@@ -3260,7 +2354,7 @@ class _PhoneBScorerScreenState extends State<PhoneBScorerScreen>
           ),
 
         // 3. BEZPRZEWODOWY OBRAZ Z KAMERY PHONE A (TRYB DUAL P2P)
-        if (!p2p.isSinglePhoneMode)
+        if (_showLocalCameraPreview && !p2p.isSinglePhoneMode)
           ValueListenableBuilder<Uint8List?>(
             key: const ValueKey('dual_p2p_stream_media_layer'),
             valueListenable: p2p.videoFrameNotifier,
@@ -3269,11 +2363,11 @@ class _PhoneBScorerScreenState extends State<PhoneBScorerScreen>
                 return Container(
                   color: Colors.black,
                   alignment: Alignment.center,
-                  child: AspectRatio(
-                    aspectRatio: isPortrait ? (9.0 / 16.0) : (16.0 / 9.0),
-                    child: FittedBox(
-                      fit: BoxFit.cover,
-                      child: Image.memory(frame, gaplessPlayback: true),
+                  child: SizedBox.expand(
+                    child: Image.memory(
+                      frame,
+                      fit: BoxFit.contain,
+                      gaplessPlayback: true,
                     ),
                   ),
                 );
@@ -3678,15 +2772,19 @@ class _PhoneBScorerScreenState extends State<PhoneBScorerScreen>
                     setState(() {
                       _showLocalCameraPreview = nextPreview;
                     });
-                    final isNativeActive =
-                        NativeStreamBurnerBridge().isStreaming ||
-                        NativeStreamBurnerBridge().isRecording ||
-                        isStreamingLive;
-                    if (nextPreview &&
-                        !camera.isCameraInitialized &&
-                        !isNativeActive &&
-                        !camera.isSimulationMode) {
-                      await camera.initializeCamera();
+                    if (p2p.isSinglePhoneMode) {
+                      final isNativeActive =
+                          NativeStreamBurnerBridge().isStreaming ||
+                          NativeStreamBurnerBridge().isRecording ||
+                          isStreamingLive;
+                      if (nextPreview &&
+                          !camera.isCameraInitialized &&
+                          !isNativeActive &&
+                          !camera.isSimulationMode) {
+                        await camera.initializeCamera();
+                      }
+                    } else {
+                      unawaited(p2p.sendSyncState());
                     }
                   } finally {
                     _isCameraToggling = false;
@@ -3750,8 +2848,9 @@ class _PhoneBScorerScreenState extends State<PhoneBScorerScreen>
   Widget _buildTactileScorePadWidget(
     BuildContext context,
     MatchProvider match,
-    bool isOutdoor,
-  ) {
+    bool isOutdoor, {
+    bool isCompactLandscape = false,
+  }) {
     return TactileScorePad(
       session: match.session,
       onAddPointA: (pts) {
@@ -3788,6 +2887,18 @@ class _PhoneBScorerScreenState extends State<PhoneBScorerScreen>
           match.toScorePayload,
         );
       },
+      onIncrementPeriod: () {
+        match.incrementSetNumber();
+        context.read<P2PConnectionProvider>().broadcastScore(
+          match.toScorePayload,
+        );
+      },
+      onDecrementPeriod: () {
+        match.decrementSetNumber();
+        context.read<P2PConnectionProvider>().broadcastScore(
+          match.toScorePayload,
+        );
+      },
       onUndo: () {
         match.undo();
         context.read<P2PConnectionProvider>().broadcastScore(
@@ -3818,12 +2929,15 @@ class _PhoneBScorerScreenState extends State<PhoneBScorerScreen>
       canUndo: match.canUndo,
       isTimeoutActive: match.isTimeoutActive,
       isOutdoorMode: isOutdoor,
-      onToggleCollapse: () {
-        HapticFeedback.selectionClick();
-        setState(() {
-          _isControlsHidden = true;
-        });
-      },
+      isCompactLandscape: isCompactLandscape,
+      onToggleCollapse: isCompactLandscape
+          ? null
+          : () {
+              HapticFeedback.selectionClick();
+              setState(() {
+                _isControlsHidden = true;
+              });
+            },
     );
   }
 
@@ -3878,1045 +2992,6 @@ class _PhoneBScorerScreenState extends State<PhoneBScorerScreen>
             ],
           ),
         ),
-      ),
-    );
-  }
-
-  Widget _buildQuickZoomPill(
-    CameraProvider camera,
-    double targetZoom,
-    String label, {
-    P2PConnectionProvider? p2p,
-  }) {
-    final isSelected = (camera.settings.zoom - targetZoom).abs() < 0.2;
-    return Padding(
-      padding: const EdgeInsets.only(left: 4),
-      child: InkWell(
-        onTap: () async {
-          HapticFeedback.selectionClick();
-          await camera.setZoom(targetZoom);
-          if (p2p != null && !p2p.isSinglePhoneMode) {
-            await p2p.sendUpdateCameraConfig(camera.settings);
-          }
-        },
-        borderRadius: BorderRadius.circular(12),
-        child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
-          decoration: BoxDecoration(
-            color: isSelected
-                ? AppTheme.amberAccent
-                : Colors.black.withValues(alpha: 0.65),
-            borderRadius: BorderRadius.circular(12),
-            border: Border.all(
-              color: isSelected ? AppTheme.amberAccent : Colors.white24,
-            ),
-          ),
-          child: Text(
-            label,
-            style: TextStyle(
-              fontSize: 10,
-              fontWeight: FontWeight.w900,
-              color: isSelected ? Colors.black : Colors.white,
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-
-  // ===========================================================================
-  // ERGONOMICZNY SPLIT-VIEW SĘDZIEGO W POZIOMIE (LANDSCAPE SPLIT-VIEW)
-  // Wzór komercyjnych systemów (SportCam): PiP 16:9, stoper, karty dotykowe, pasek transportowy
-  // ===========================================================================
-  Widget _buildLandscapeSplitView(
-    BuildContext context,
-    MatchProvider match,
-    StreamerProvider streamer,
-    CameraProvider camera,
-    P2PConnectionProvider p2p,
-    bool isOutdoor,
-  ) {
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-      child: Column(
-        children: [
-          // 1. GÓRNA SEKCJA: PiP 16:9 + < WRÓĆ, Status i Stoper (00:00)
-          _buildLandscapeTopSplitSection(
-            context,
-            match,
-            streamer,
-            camera,
-            p2p,
-            isOutdoor,
-          ),
-
-          const SizedBox(height: 6),
-
-          // 2. ŚRODKOWA SEKCJA: DUŻE KARTY PUNKTOWE (TACTILE SCORE CARDS)
-          Expanded(
-            child: _buildLandscapeTactileScoreCards(context, match, isOutdoor),
-          ),
-
-          const SizedBox(height: 6),
-
-          // 3. DOLNY PASEK TRANSPORTOWY: START/STOP, HIGHLIGHT, SET, BATERIA
-          _buildLandscapeBottomTransportBar(
-            context,
-            match,
-            streamer,
-            camera,
-            p2p,
-            isOutdoor,
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildLandscapeTopSplitSection(
-    BuildContext context,
-    MatchProvider match,
-    StreamerProvider streamer,
-    CameraProvider camera,
-    P2PConnectionProvider p2p,
-    bool isOutdoor,
-  ) {
-    return SizedBox(
-      height: 110,
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          // Górna lewa sekcja: PiP Live Preview 16:9 z nałożoną tablicą i przyciskiem powiększenia
-          AspectRatio(
-            aspectRatio: 16 / 9,
-            child: Container(
-              decoration: BoxDecoration(
-                color: Colors.black,
-                borderRadius: BorderRadius.circular(12),
-                border: Border.all(color: Colors.white24, width: 1.2),
-                boxShadow: const [
-                  BoxShadow(
-                    color: Colors.black54,
-                    blurRadius: 10,
-                    offset: Offset(0, 3),
-                  ),
-                ],
-              ),
-              clipBehavior: Clip.antiAlias,
-              child: Stack(
-                fit: StackFit.expand,
-                children: [
-                  _buildBroadcastStreamView(
-                    context: context,
-                    match: match,
-                    camera: camera,
-                    streamer: streamer,
-                    p2p: p2p,
-                    isOutdoor: isOutdoor,
-                    isPortrait: false,
-                    isMiniPreview: true,
-                  ),
-                  Positioned(
-                    top: 4,
-                    right: 4,
-                    child: InkWell(
-                      onTap: () {
-                        HapticFeedback.selectionClick();
-                        setState(() {
-                          _isLandscapeFullScreenPreview = true;
-                        });
-                      },
-                      borderRadius: BorderRadius.circular(16),
-                      child: Container(
-                        padding: const EdgeInsets.all(5),
-                        decoration: BoxDecoration(
-                          color: Colors.black.withValues(alpha: 0.7),
-                          shape: BoxShape.circle,
-                          border: Border.all(color: Colors.white30, width: 1),
-                        ),
-                        child: const Icon(
-                          Icons.fullscreen,
-                          size: 16,
-                          color: Colors.white,
-                        ),
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ),
-
-          const SizedBox(width: 10),
-
-          // Górna prawa sekcja: < WRÓĆ, przełącznik statusu połączenia oraz duży stoper
-          Expanded(
-            child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-              decoration: BoxDecoration(
-                color: isOutdoor ? Colors.black : const Color(0xFF0F1420),
-                borderRadius: BorderRadius.circular(12),
-                border: Border.all(color: Colors.white12),
-              ),
-              child: Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  // Lewa część prawej sekcji: przycisk powrotu i status połączenia
-                  Column(
-                    mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      InkWell(
-                        onTap: () {
-                          HapticFeedback.selectionClick();
-                          if (context.canPop()) {
-                            context.pop();
-                          } else {
-                            context.go(AppRouter.initialRoute);
-                          }
-                        },
-                        borderRadius: BorderRadius.circular(8),
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 10,
-                            vertical: 5,
-                          ),
-                          decoration: BoxDecoration(
-                            color: const Color(0xFF1E2638),
-                            borderRadius: BorderRadius.circular(8),
-                            border: Border.all(color: Colors.white24),
-                          ),
-                          child: const Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Icon(
-                                Icons.arrow_back_ios_new,
-                                size: 12,
-                                color: Colors.white,
-                              ),
-                              SizedBox(width: 5),
-                              Text(
-                                'WRÓĆ',
-                                style: TextStyle(
-                                  color: Colors.white,
-                                  fontSize: 11,
-                                  fontWeight: FontWeight.bold,
-                                  letterSpacing: 0.5,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
-                      InkWell(
-                        onTap: () {
-                          HapticFeedback.selectionClick();
-                          _showModeDetailsModal(
-                            context,
-                            p2p.currentRole == DeviceRole.singlePhoneAllInOne,
-                            p2p,
-                            streamer,
-                            camera,
-                          );
-                        },
-                        borderRadius: BorderRadius.circular(6),
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 8,
-                            vertical: 4,
-                          ),
-                          decoration: BoxDecoration(
-                            color:
-                                p2p.connectionState ==
-                                    CameraConnectionState.connected
-                                ? (p2p.currentRole ==
-                                          DeviceRole.singlePhoneAllInOne
-                                      ? AppTheme.cyanAccent.withValues(
-                                          alpha: 0.15,
-                                        )
-                                      : AppTheme.greenLive.withValues(
-                                          alpha: 0.15,
-                                        ))
-                                : Colors.red.withValues(alpha: 0.15),
-                            borderRadius: BorderRadius.circular(6),
-                            border: Border.all(
-                              color:
-                                  p2p.connectionState ==
-                                      CameraConnectionState.connected
-                                  ? (p2p.currentRole ==
-                                            DeviceRole.singlePhoneAllInOne
-                                        ? AppTheme.cyanAccent
-                                        : AppTheme.greenLive)
-                                  : Colors.redAccent,
-                              width: 1,
-                            ),
-                          ),
-                          child: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Container(
-                                width: 7,
-                                height: 7,
-                                decoration: BoxDecoration(
-                                  color:
-                                      p2p.connectionState ==
-                                          CameraConnectionState.connected
-                                      ? (p2p.currentRole ==
-                                                DeviceRole.singlePhoneAllInOne
-                                            ? AppTheme.cyanAccent
-                                            : AppTheme.greenLive)
-                                      : Colors.redAccent,
-                                  shape: BoxShape.circle,
-                                ),
-                              ),
-                              const SizedBox(width: 5),
-                              Text(
-                                p2p.connectionState ==
-                                        CameraConnectionState.connected
-                                    ? (p2p.currentRole ==
-                                              DeviceRole.singlePhoneAllInOne
-                                          ? 'TRYB SOLO (KAMERA)'
-                                          : 'TRYB DUAL (PHONE A • ${p2p.healthMetrics.latencyMs}ms)')
-                                    : 'TRYB DUAL (ROZŁĄCZONO)',
-                                style: TextStyle(
-                                  fontSize: 10,
-                                  fontWeight: FontWeight.bold,
-                                  color:
-                                      p2p.connectionState ==
-                                          CameraConnectionState.connected
-                                      ? (p2p.currentRole ==
-                                                DeviceRole.singlePhoneAllInOne
-                                            ? AppTheme.cyanAccent
-                                            : AppTheme.greenLive)
-                                      : Colors.redAccent,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
-                      if (p2p.connectionState !=
-                              CameraConnectionState.connected &&
-                          p2p.currentRole !=
-                              DeviceRole.singlePhoneAllInOne) ...[
-                        const SizedBox(width: 6),
-                        ElevatedButton(
-                          onPressed: () {
-                            HapticFeedback.mediumImpact();
-                            _showEmergencySwitchToSoloDialog();
-                          },
-                          style: ElevatedButton.styleFrom(
-                            backgroundColor: AppTheme.amberAccent,
-                            foregroundColor: Colors.black,
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 6,
-                              vertical: 2,
-                            ),
-                            minimumSize: const Size(44, 24),
-                            shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(6),
-                            ),
-                          ),
-                          child: const Text(
-                            'SOLO',
-                            style: TextStyle(
-                              fontSize: 9,
-                              fontWeight: FontWeight.w900,
-                            ),
-                          ),
-                        ),
-                      ],
-                    ],
-                  ),
-
-                  // Prawa część: Stoper meczowy (00:00) z okrągłym przyciskiem Play/Pause
-                  Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 12,
-                      vertical: 4,
-                    ),
-                    decoration: BoxDecoration(
-                      color: const Color(0xFF090D14),
-                      borderRadius: BorderRadius.circular(10),
-                      border: Border.all(
-                        color: AppTheme.cyanAccent.withValues(alpha: 0.3),
-                      ),
-                    ),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Column(
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            const Text(
-                              'CZAS MECZU',
-                              style: TextStyle(
-                                fontSize: 8.5,
-                                fontWeight: FontWeight.bold,
-                                letterSpacing: 0.8,
-                                color: AppTheme.textSecondary,
-                              ),
-                            ),
-                            Text(
-                              match.formattedMatchDuration,
-                              style: const TextStyle(
-                                fontSize: 24,
-                                fontWeight: FontWeight.w900,
-                                color: Colors.white,
-                                fontFeatures: [FontFeature.tabularFigures()],
-                              ),
-                            ),
-                          ],
-                        ),
-                        const SizedBox(width: 10),
-                        InkWell(
-                          onTap: () {
-                            HapticFeedback.selectionClick();
-                            match.toggleMatchTimer();
-                          },
-                          borderRadius: BorderRadius.circular(20),
-                          child: Container(
-                            width: 36,
-                            height: 36,
-                            decoration: BoxDecoration(
-                              color: match.isMatchTimerRunning
-                                  ? const Color(0xFFDC2626)
-                                  : const Color(0xFF10B981),
-                              shape: BoxShape.circle,
-                              boxShadow: [
-                                BoxShadow(
-                                  color:
-                                      (match.isMatchTimerRunning
-                                              ? Colors.red
-                                              : Colors.green)
-                                          .withValues(alpha: 0.4),
-                                  blurRadius: 8,
-                                ),
-                              ],
-                            ),
-                            child: Icon(
-                              match.isMatchTimerRunning
-                                  ? Icons.pause
-                                  : Icons.play_arrow,
-                              size: 20,
-                              color: Colors.white,
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildLandscapeTactileScoreCards(
-    BuildContext context,
-    MatchProvider match,
-    bool isOutdoor,
-  ) {
-    final session = match.session;
-    final isServingA = session.currentServer == ServingTeam.teamA;
-    final isServingB = session.currentServer == ServingTeam.teamB;
-
-    return Row(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        // Karta Drużyny A (Gospodarze)
-        Expanded(
-          child: _buildTactileScoreCard(
-            teamName: session.teamA,
-            teamColor: session.teamAColor,
-            points: session.currentSetPointsA,
-            setsWon: session.setsA,
-            isServing: isServingA,
-            onSubtractPoint: () {
-              match.subtractPointA();
-              _debouncedBroadcastScore(context, match);
-            },
-            onAddPoint: () {
-              match.addPointA(points: 1);
-              _debouncedBroadcastScore(context, match);
-            },
-            tag1Label: 'AS!',
-            onTag1: () => match.triggerSpecialEvent('AS!'),
-            tag2Label: 'BLOK',
-            onTag2: () => match.triggerSpecialEvent('BLOK'),
-            isOutdoor: isOutdoor,
-          ),
-        ),
-
-        const SizedBox(width: 10),
-
-        // Karta Drużyny B (Goście)
-        Expanded(
-          child: _buildTactileScoreCard(
-            teamName: session.teamB,
-            teamColor: session.teamBColor,
-            points: session.currentSetPointsB,
-            setsWon: session.setsB,
-            isServing: isServingB,
-            onSubtractPoint: () {
-              match.subtractPointB();
-              _debouncedBroadcastScore(context, match);
-            },
-            onAddPoint: () {
-              match.addPointB(points: 1);
-              _debouncedBroadcastScore(context, match);
-            },
-            tag1Label: 'ATAK',
-            onTag1: () => match.triggerSpecialEvent('ATAK'),
-            tag2Label: 'CHALLENGE',
-            onTag2: () => match.triggerSpecialEvent('CHALLENGE'),
-            isOutdoor: isOutdoor,
-          ),
-        ),
-      ],
-    );
-  }
-
-  Widget _buildTactileScoreCard({
-    required String teamName,
-    required Color teamColor,
-    required int points,
-    required int setsWon,
-    required bool isServing,
-    required VoidCallback onAddPoint,
-    required VoidCallback onSubtractPoint,
-    required String tag1Label,
-    required VoidCallback onTag1,
-    required String tag2Label,
-    required VoidCallback onTag2,
-    required bool isOutdoor,
-  }) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-      decoration: BoxDecoration(
-        color: isOutdoor ? Colors.black : const Color(0xFF101522),
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(
-          color: isServing ? teamColor : teamColor.withValues(alpha: 0.35),
-          width: isServing ? 2.0 : 1.2,
-        ),
-        boxShadow: [
-          if (isServing)
-            BoxShadow(color: teamColor.withValues(alpha: 0.2), blurRadius: 10),
-        ],
-      ),
-      child: Column(
-        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-        children: [
-          // Góra karty: nazwa drużyny, serwis i wynik setów
-          Row(
-            children: [
-              Container(
-                width: 5,
-                height: 14,
-                decoration: BoxDecoration(
-                  color: teamColor,
-                  borderRadius: BorderRadius.circular(2),
-                ),
-              ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: Text(
-                  teamName.toUpperCase(),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
-                    fontSize: 13,
-                    fontWeight: FontWeight.w900,
-                    color: Colors.white,
-                    letterSpacing: 0.5,
-                  ),
-                ),
-              ),
-              if (isServing) ...[
-                Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 6,
-                    vertical: 2,
-                  ),
-                  decoration: BoxDecoration(
-                    color: teamColor.withValues(alpha: 0.2),
-                    borderRadius: BorderRadius.circular(6),
-                    border: Border.all(color: teamColor, width: 1),
-                  ),
-                  child: const Text(
-                    'SERWIS',
-                    style: TextStyle(
-                      fontSize: 8.5,
-                      fontWeight: FontWeight.w900,
-                      color: Colors.white,
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 6),
-              ],
-              Text(
-                'SETY: $setsWon',
-                style: const TextStyle(
-                  fontSize: 11,
-                  fontWeight: FontWeight.bold,
-                  color: AppTheme.amberAccent,
-                ),
-              ),
-            ],
-          ),
-
-          // Środek: Okrągły czarny przycisk (-) po lewej, wielka cyfra pośrodku, duży żółty przycisk (+) po prawej
-          Expanded(
-            child: Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              crossAxisAlignment: CrossAxisAlignment.center,
-              children: [
-                // Okrągły czarny przycisk (-)
-                InkWell(
-                  onTap: () {
-                    HapticFeedback.mediumImpact();
-                    onSubtractPoint();
-                  },
-                  borderRadius: BorderRadius.circular(26),
-                  child: Container(
-                    width: 50,
-                    height: 50,
-                    decoration: BoxDecoration(
-                      color: const Color(0xFF1B202E),
-                      shape: BoxShape.circle,
-                      border: Border.all(color: Colors.white24, width: 1.5),
-                      boxShadow: const [
-                        BoxShadow(
-                          color: Colors.black45,
-                          blurRadius: 6,
-                          offset: Offset(0, 2),
-                        ),
-                      ],
-                    ),
-                    child: const Icon(
-                      Icons.remove,
-                      size: 26,
-                      color: Colors.white,
-                    ),
-                  ),
-                ),
-
-                // Wielka cyfra wyniku w centrum
-                Expanded(
-                  child: Center(
-                    child: FittedBox(
-                      fit: BoxFit.scaleDown,
-                      child: Text(
-                        '$points',
-                        style: TextStyle(
-                          fontSize: 54,
-                          fontWeight: FontWeight.w900,
-                          color: teamColor,
-                          height: 1.0,
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-
-                // Duży żółty przycisk (+) (#FACC15)
-                InkWell(
-                  onTap: () {
-                    HapticFeedback.heavyImpact();
-                    onAddPoint();
-                  },
-                  borderRadius: BorderRadius.circular(28),
-                  child: Container(
-                    width: 54,
-                    height: 54,
-                    decoration: BoxDecoration(
-                      color: const Color(0xFFFACC15),
-                      shape: BoxShape.circle,
-                      boxShadow: [
-                        BoxShadow(
-                          color: const Color(
-                            0xFFFACC15,
-                          ).withValues(alpha: 0.45),
-                          blurRadius: 8,
-                          offset: const Offset(0, 2),
-                        ),
-                      ],
-                    ),
-                    child: const Icon(
-                      Icons.add,
-                      size: 30,
-                      color: Color(0xFF111827),
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ),
-
-          // Dół karty: Szybkie tagi zdarzeń
-          Row(
-            children: [
-              Expanded(
-                child: InkWell(
-                  onTap: () {
-                    HapticFeedback.selectionClick();
-                    onTag1();
-                  },
-                  borderRadius: BorderRadius.circular(6),
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(vertical: 4),
-                    decoration: BoxDecoration(
-                      color: Colors.white.withValues(alpha: 0.08),
-                      borderRadius: BorderRadius.circular(6),
-                      border: Border.all(color: Colors.white12),
-                    ),
-                    alignment: Alignment.center,
-                    child: Text(
-                      tag1Label,
-                      style: const TextStyle(
-                        fontSize: 10,
-                        fontWeight: FontWeight.bold,
-                        color: AppTheme.amberAccent,
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: InkWell(
-                  onTap: () {
-                    HapticFeedback.selectionClick();
-                    onTag2();
-                  },
-                  borderRadius: BorderRadius.circular(6),
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(vertical: 4),
-                    decoration: BoxDecoration(
-                      color: Colors.white.withValues(alpha: 0.08),
-                      borderRadius: BorderRadius.circular(6),
-                      border: Border.all(color: Colors.white12),
-                    ),
-                    alignment: Alignment.center,
-                    child: Text(
-                      tag2Label,
-                      style: const TextStyle(
-                        fontSize: 10,
-                        fontWeight: FontWeight.bold,
-                        color: AppTheme.cyanAccent,
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-            ],
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildLandscapeBottomTransportBar(
-    BuildContext context,
-    MatchProvider match,
-    StreamerProvider streamer,
-    CameraProvider camera,
-    P2PConnectionProvider p2p,
-    bool isOutdoor,
-  ) {
-    final isSingleMode = p2p.currentRole == DeviceRole.singlePhoneAllInOne;
-    final phoneAStatus = p2p.phoneAStatus;
-    final isRecActive = isSingleMode
-        ? camera.isRecording
-        : (phoneAStatus?.isRecording ??
-              (streamer.programRecState == RecordingState.recording));
-    final recDuration = isSingleMode
-        ? camera.masterRecDuration
-        : (phoneAStatus != null
-              ? Duration(seconds: phoneAStatus.recordingDurationSeconds)
-              : streamer.programRecDuration);
-    final isLive = isSingleMode
-        ? streamer.streamingState == StreamingState.live
-        : (phoneAStatus?.isStreaming ??
-              (streamer.streamingState == StreamingState.live));
-
-    return Container(
-      height: 44,
-      padding: const EdgeInsets.symmetric(horizontal: 12),
-      decoration: BoxDecoration(
-        color: isOutdoor ? Colors.black : const Color(0xFF0C101A),
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: Colors.white12),
-      ),
-      child: Row(
-        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-        children: [
-          // 1. Przyciski START LIVE oraz START REC
-          Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              InkWell(
-                onTap: () async {
-                  HapticFeedback.heavyImpact();
-                  await _onToggleLiveStream(context, streamer, match);
-                },
-                onLongPress: () {
-                  HapticFeedback.mediumImpact();
-                  _openStreamSettings(context);
-                },
-                borderRadius: BorderRadius.circular(20),
-                child: Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 10,
-                    vertical: 5,
-                  ),
-                  decoration: BoxDecoration(
-                    color: isLive
-                        ? AppTheme.redLive.withValues(alpha: 0.25)
-                        : const Color(0xFF1E2638),
-                    borderRadius: BorderRadius.circular(20),
-                    border: Border.all(
-                      color: isLive ? AppTheme.redLive : Colors.white24,
-                    ),
-                  ),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Container(
-                        width: 7,
-                        height: 7,
-                        decoration: BoxDecoration(
-                          color: isLive ? AppTheme.redLive : Colors.white54,
-                          shape: BoxShape.circle,
-                        ),
-                      ),
-                      const SizedBox(width: 5),
-                      Text(
-                        isLive ? 'LIVE' : 'START LIVE',
-                        style: TextStyle(
-                          color: isLive ? AppTheme.redLive : Colors.white,
-                          fontSize: 10.5,
-                          fontWeight: FontWeight.w900,
-                          letterSpacing: 0.4,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-              const SizedBox(width: 6),
-              InkWell(
-                onTap: () async {
-                  HapticFeedback.heavyImpact();
-                  await _handleToggleRecording(context);
-                },
-                borderRadius: BorderRadius.circular(20),
-                child: Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 12,
-                    vertical: 5,
-                  ),
-                  decoration: BoxDecoration(
-                    color: isRecActive
-                        ? const Color(0xFFDC2626)
-                        : const Color(0xFF1E2638),
-                    borderRadius: BorderRadius.circular(20),
-                    border: Border.all(
-                      color: isRecActive ? Colors.redAccent : Colors.white24,
-                    ),
-                  ),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Container(
-                        width: 7,
-                        height: 7,
-                        decoration: BoxDecoration(
-                          color: isRecActive ? Colors.white : Colors.red,
-                          shape: BoxShape.circle,
-                        ),
-                      ),
-                      const SizedBox(width: 6),
-                      Text(
-                        isRecActive
-                            ? 'REC ${_formatDuration(recDuration)}'
-                            : 'START REC',
-                        style: const TextStyle(
-                          color: Colors.white,
-                          fontSize: 11,
-                          fontWeight: FontWeight.bold,
-                          letterSpacing: 0.5,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-            ],
-          ),
-
-          // 2. Przycisk Zapisz Highlight
-          InkWell(
-            onTap: () {
-              HapticFeedback.mediumImpact();
-              match.triggerSpecialEvent('HIGHLIGHT');
-            },
-            borderRadius: BorderRadius.circular(20),
-            child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
-              decoration: BoxDecoration(
-                color: const Color(0xFF282012),
-                borderRadius: BorderRadius.circular(20),
-                border: Border.all(color: AppTheme.amberAccent, width: 1),
-              ),
-              child: const Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Icon(
-                    Icons.star_rounded,
-                    size: 14,
-                    color: AppTheme.amberAccent,
-                  ),
-                  SizedBox(width: 5),
-                  Text(
-                    'HIGHLIGHT',
-                    style: TextStyle(
-                      color: AppTheme.amberAccent,
-                      fontSize: 11,
-                      fontWeight: FontWeight.bold,
-                      letterSpacing: 0.5,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ),
-
-          // 3. Selektor seta (- 1 + SET)
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
-            decoration: BoxDecoration(
-              color: const Color(0xFF1A202E),
-              borderRadius: BorderRadius.circular(14),
-              border: Border.all(color: Colors.white24),
-            ),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                InkWell(
-                  onTap: () {
-                    HapticFeedback.selectionClick();
-                    match.decrementSetNumber();
-                    p2p.broadcastScore(match.toScorePayload);
-                  },
-                  borderRadius: BorderRadius.circular(10),
-                  child: const Padding(
-                    padding: EdgeInsets.symmetric(horizontal: 6, vertical: 3),
-                    child: Icon(Icons.remove, size: 13, color: Colors.white),
-                  ),
-                ),
-                Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 4),
-                  child: Text(
-                    'SET ${match.session.currentSetNumber}',
-                    style: const TextStyle(
-                      fontSize: 11,
-                      fontWeight: FontWeight.w900,
-                      color: Colors.white,
-                    ),
-                  ),
-                ),
-                InkWell(
-                  onTap: () {
-                    HapticFeedback.selectionClick();
-                    match.incrementSetNumber();
-                    p2p.broadcastScore(match.toScorePayload);
-                  },
-                  borderRadius: BorderRadius.circular(10),
-                  child: const Padding(
-                    padding: EdgeInsets.symmetric(horizontal: 6, vertical: 3),
-                    child: Icon(Icons.add, size: 13, color: Colors.white),
-                  ),
-                ),
-              ],
-            ),
-          ),
-
-          // 4. Przycisk TABLICA STUDIO (w układzie poziomym)
-          InkWell(
-            onTap: () {
-              HapticFeedback.selectionClick();
-              _openScoreboardStudio(context);
-            },
-            borderRadius: BorderRadius.circular(20),
-            child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-              decoration: BoxDecoration(
-                color: AppTheme.cyanAccent.withValues(alpha: 0.14),
-                borderRadius: BorderRadius.circular(20),
-                border: Border.all(
-                  color: AppTheme.cyanAccent.withValues(alpha: 0.6),
-                ),
-              ),
-              child: const Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Icon(
-                    Icons.palette_outlined,
-                    size: 14,
-                    color: AppTheme.cyanAccent,
-                  ),
-                  SizedBox(width: 5),
-                  Text(
-                    'TABLICA',
-                    style: TextStyle(
-                      color: AppTheme.cyanAccent,
-                      fontSize: 10,
-                      fontWeight: FontWeight.w900,
-                      letterSpacing: 0.5,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ),
-
-          // 5. Wskaźnik baterii i P2P Sync
-          Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(
-                p2p.connectionState == CameraConnectionState.connected
-                    ? Icons.sync_rounded
-                    : Icons.sync_disabled_rounded,
-                size: 13,
-                color: p2p.connectionState == CameraConnectionState.connected
-                    ? AppTheme.cyanAccent
-                    : Colors.white38,
-              ),
-              const SizedBox(width: 6),
-              const Icon(
-                Icons.battery_5_bar,
-                size: 14,
-                color: AppTheme.greenLive,
-              ),
-              const SizedBox(width: 3),
-              const Text(
-                '85%',
-                style: TextStyle(
-                  fontSize: 10,
-                  color: Colors.white70,
-                  fontWeight: FontWeight.bold,
-                ),
-              ),
-            ],
-          ),
-        ],
       ),
     );
   }
@@ -5065,14 +3140,35 @@ class _PhoneBScorerScreenState extends State<PhoneBScorerScreen>
     );
   }
 
-  void _openStreamSettings(BuildContext context) {
-    showModalBottomSheet(
+  Future<void> _openStreamSettings(BuildContext context) async {
+    final shouldStart = await showModalBottomSheet<bool>(
       context: context,
       backgroundColor: Colors.transparent,
       isScrollControlled: true,
       useRootNavigator: true,
       builder: (_) => const StreamSettingsModal(),
     );
+    if (shouldStart == true && context.mounted) {
+      final p2p = context.read<P2PConnectionProvider>();
+      if (p2p.isSinglePhoneMode) {
+        await _onToggleLiveStream(
+          context,
+          context.read<StreamerProvider>(),
+          context.read<MatchProvider>(),
+        );
+      } else {
+        ScaffoldMessenger.of(context).hideCurrentSnackBar();
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            backgroundColor: Color(0xFF00B0FF),
+            content: Text(
+              'Wysłano konfigurację RTMP i komendę START LIVE do kamery Phone A.',
+            ),
+            duration: Duration(seconds: 2),
+          ),
+        );
+      }
+    }
   }
 
   void _openVideoSettings(BuildContext context) {

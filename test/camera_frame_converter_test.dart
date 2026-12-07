@@ -175,5 +175,134 @@ void main() {
       final result = await CameraFrameConverter.convertYuvToJpeg(cameraImage);
       expect(result, isNull);
     });
+
+    test('computeRotationDegrees calculates correct clockwise rotation for rear and front cameras', () {
+      // Rear camera (sensorOrientation = 90)
+      expect(
+        CameraFrameConverter.computeRotationDegrees(
+          sensorOrientation: 90,
+          lensDirection: CameraLensDirection.back,
+          deviceOrientation: DeviceOrientation.portraitUp,
+        ),
+        90,
+      );
+      expect(
+        CameraFrameConverter.computeRotationDegrees(
+          sensorOrientation: 90,
+          lensDirection: CameraLensDirection.back,
+          deviceOrientation: DeviceOrientation.landscapeLeft,
+        ),
+        0,
+      );
+      expect(
+        CameraFrameConverter.computeRotationDegrees(
+          sensorOrientation: 90,
+          lensDirection: CameraLensDirection.back,
+          deviceOrientation: DeviceOrientation.landscapeRight,
+        ),
+        180,
+      );
+      expect(
+        CameraFrameConverter.computeRotationDegrees(
+          sensorOrientation: 90,
+          lensDirection: CameraLensDirection.back,
+          deviceOrientation: DeviceOrientation.portraitDown,
+        ),
+        270,
+      );
+
+      // Front camera (sensorOrientation = 270)
+      expect(
+        CameraFrameConverter.computeRotationDegrees(
+          sensorOrientation: 270,
+          lensDirection: CameraLensDirection.front,
+          deviceOrientation: DeviceOrientation.portraitUp,
+        ),
+        270,
+      );
+      expect(
+        CameraFrameConverter.computeRotationDegrees(
+          sensorOrientation: 270,
+          lensDirection: CameraLensDirection.front,
+          deviceOrientation: DeviceOrientation.landscapeLeft,
+        ),
+        0,
+      );
+      expect(
+        CameraFrameConverter.computeRotationDegrees(
+          sensorOrientation: 270,
+          lensDirection: CameraLensDirection.front,
+          deviceOrientation: DeviceOrientation.landscapeRight,
+        ),
+        180,
+      );
+    });
+
+    test('convertYuvToJpeg forwards rotationDegrees and mirrorHorizontal to native channel', () async {
+      Map<dynamic, dynamic>? capturedArgs;
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel, (MethodCall methodCall) async {
+        capturedArgs = methodCall.arguments as Map<dynamic, dynamic>?;
+        return Uint8List.fromList([0xFF, 0xD8]);
+      });
+
+      final cameraImage = CameraImage.fromPlatformInterface(
+        CameraImageData(
+          format: const CameraImageFormat(ImageFormatGroup.nv21, raw: 17),
+          planes: [
+            CameraImagePlane(bytes: Uint8List(640 * 360 * 3 ~/ 2), bytesPerRow: 640, bytesPerPixel: 1),
+          ],
+          width: 640,
+          height: 360,
+        ),
+      );
+
+      await CameraFrameConverter.convertYuvToJpeg(
+        cameraImage,
+        quality: 60,
+        rotationDegrees: 180,
+        mirrorHorizontal: true,
+      );
+
+      expect(capturedArgs?['rotationDegrees'], 180);
+      expect(capturedArgs?['mirrorHorizontal'], isTrue);
+    });
+
+    test('readJpegAspectRatio parses portrait (9:16) and landscape (16:9) SOF0 JPEG headers', () {
+      // Minimal valid JPEG with SOF0 marker (0xFFC0): height=1920 (0x0780), width=1080 (0x0438)
+      final portraitJpeg = Uint8List.fromList([
+        0xFF, 0xD8, // SOI
+        0xFF, 0xC0, // SOF0
+        0x00, 0x0B, // length = 11
+        0x08, // precision
+        0x07, 0x80, // height = 1920
+        0x04, 0x38, // width = 1080
+        0x03, 0x01, 0x11, 0x00,
+        0xFF, 0xD9, // EOI
+      ]);
+      expect(
+        CameraFrameConverter.readJpegAspectRatio(portraitJpeg),
+        closeTo(1080 / 1920, 0.0001),
+      );
+
+      // Landscape SOF0: height=1080 (0x0438), width=1920 (0x0780)
+      final landscapeJpeg = Uint8List.fromList([
+        0xFF, 0xD8,
+        0xFF, 0xC0,
+        0x00, 0x0B,
+        0x08,
+        0x04, 0x38, // height = 1080
+        0x07, 0x80, // width = 1920
+        0x03, 0x01, 0x11, 0x00,
+        0xFF, 0xD9,
+      ]);
+      expect(
+        CameraFrameConverter.readJpegAspectRatio(landscapeJpeg),
+        closeTo(1920 / 1080, 0.0001),
+      );
+
+      // Invalid bytes return null safely
+      expect(CameraFrameConverter.readJpegAspectRatio(Uint8List.fromList([1, 2, 3])), isNull);
+    });
   });
 }

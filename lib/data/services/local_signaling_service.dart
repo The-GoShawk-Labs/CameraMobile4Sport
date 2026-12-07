@@ -143,6 +143,7 @@ class LocalSignalingService implements ISignalingService {
       _server?.listen((HttpRequest request) async {
         if (WebSocketTransformer.isUpgradeRequest(request)) {
           final socket = await WebSocketTransformer.upgrade(request);
+          socket.pingInterval = const Duration(seconds: 5);
           _serverClients.add(socket);
           _setConnected(true);
 
@@ -200,6 +201,7 @@ class LocalSignalingService implements ISignalingService {
 
     try {
       _clientSocket = await WebSocket.connect(wsUrl).timeout(const Duration(seconds: 5));
+      _clientSocket?.pingInterval = const Duration(seconds: 5);
       _setConnected(true);
       _updateClientCount();
 
@@ -236,14 +238,34 @@ class LocalSignalingService implements ISignalingService {
     final raw = message.toJson();
 
     // Wyślij przez klienta, jeśli jesteśmy podłączeni jako klient
-    if (_clientSocket != null && _clientSocket?.readyState == WebSocket.open) {
-      _clientSocket?.add(raw);
+    try {
+      if (_clientSocket != null && _clientSocket?.readyState == WebSocket.open) {
+        _clientSocket?.add(raw);
+      }
+    } catch (e) {
+      debugPrint('[LocalSignalingService] client sendMessage error: $e');
     }
 
     // Lub wyślij do wszystkich połączonych klientów, jeśli jesteśmy serwerem
-    for (final client in _serverClients) {
+    final deadClients = <WebSocket>[];
+    for (final client in List.of(_serverClients)) {
       if (client.readyState == WebSocket.open) {
-        client.add(raw);
+        try {
+          client.add(raw);
+        } catch (e) {
+          debugPrint('[LocalSignalingService] server client sendMessage error: $e');
+          deadClients.add(client);
+        }
+      } else if (client.readyState == WebSocket.closed ||
+          client.readyState == WebSocket.closing) {
+        deadClients.add(client);
+      }
+    }
+    if (deadClients.isNotEmpty) {
+      _serverClients.removeWhere((c) => deadClients.contains(c));
+      _updateClientCount();
+      if (_serverClients.isEmpty && _clientSocket == null) {
+        _setConnected(false);
       }
     }
   }
@@ -255,10 +277,19 @@ class LocalSignalingService implements ISignalingService {
         _clientSocket?.add(frameBytes);
       }
 
-      for (final client in _serverClients) {
+      final deadClients = <WebSocket>[];
+      for (final client in List.of(_serverClients)) {
         if (client.readyState == WebSocket.open) {
-          client.add(frameBytes);
+          try {
+            client.add(frameBytes);
+          } catch (_) {
+            deadClients.add(client);
+          }
         }
+      }
+      if (deadClients.isNotEmpty) {
+        _serverClients.removeWhere((c) => deadClients.contains(c));
+        _updateClientCount();
       }
     } catch (e) {
       debugPrint('[LocalSignalingService] sendVideoFrame error: $e');
@@ -300,10 +331,19 @@ class LocalSignalingService implements ISignalingService {
   }
 
   void _broadcastToOtherClients(dynamic data, WebSocket sender) {
-    for (final client in _serverClients) {
+    final deadClients = <WebSocket>[];
+    for (final client in List.of(_serverClients)) {
       if (client != sender && client.readyState == WebSocket.open) {
-        client.add(data);
+        try {
+          client.add(data);
+        } catch (_) {
+          deadClients.add(client);
+        }
       }
+    }
+    if (deadClients.isNotEmpty) {
+      _serverClients.removeWhere((c) => deadClients.contains(c));
+      _updateClientCount();
     }
   }
 

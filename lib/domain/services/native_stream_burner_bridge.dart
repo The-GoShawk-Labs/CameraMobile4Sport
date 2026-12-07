@@ -110,6 +110,7 @@ class NativeStreamBurnerBridge {
   VolleyballScoreboardState? _lastState;
   Map<String, dynamic>? _lastDataMap;
   String _lastAnchorPosition = ScoreboardAnchorPosition.topLeft.name;
+  String get lastAnchorPosition => _lastAnchorPosition;
   String _lastStyle = ScoreboardThemeStyle.tvProBroadcast.name;
   String get lastStyle => _lastStyle;
   bool _isOverlayVisible = true;
@@ -119,6 +120,12 @@ class NativeStreamBurnerBridge {
   bool _isAudioMuted = false;
   bool get isAudioMuted => _isAudioMuted;
   String _lastMatchClock = '';
+  String get lastMatchClock => _lastMatchClock;
+
+  /// Explicitly resets cached match clock to 00:00 (used by MatchProvider.resetMatchTimer).
+  void resetMatchClock() {
+    _lastMatchClock = '00:00';
+  }
   int? _previewTextureId;
   int? get previewTextureId => _previewTextureId;
   bool? _lastIsPortrait;
@@ -138,7 +145,7 @@ class NativeStreamBurnerBridge {
 
   // Auto-reconnect retry configuration
   int _retryAttempt = 0;
-  final int _maxRetryAttempts = 3;
+  final int _maxRetryAttempts = 60;
   Timer? _reconnectTimer;
   StreamConfig? _lastConfig;
   String? _lastRtmpUrl;
@@ -229,6 +236,7 @@ class NativeStreamBurnerBridge {
       case 'DISCONNECTED':
       case 'STOPPED':
         if (_intentionalStop || _isReconfiguring) {
+          _reconnectTimer?.cancel();
           _setStatus(NativeStreamStatus.stopped);
           _eventController.add(
             StreamEvent(
@@ -236,12 +244,18 @@ class NativeStreamBurnerBridge {
               message: details ?? 'Transmisja zakończona.',
             ),
           );
+        } else if (_currentStatus == NativeStreamStatus.error ||
+            _currentStatus == NativeStreamStatus.reconnecting) {
+          debugPrint(
+            '[NativeStreamBurnerBridge] Ignoring duplicate DISCONNECTED while status=$_currentStatus',
+          );
         } else {
           _handleConnectionDrop(details ?? 'Utracono połączenie z serwerem');
         }
         break;
 
       case 'RECONNECTING':
+        _reconnectTimer?.cancel();
         _setStatus(NativeStreamStatus.reconnecting);
         _eventController.add(
           StreamEvent(
@@ -283,6 +297,8 @@ class NativeStreamBurnerBridge {
         break;
 
       case 'ERROR':
+        _reconnectTimer?.cancel();
+        _retryAttempt = 0;
         _setStatus(NativeStreamStatus.error);
         _eventController.add(
           StreamEvent(
@@ -304,7 +320,7 @@ class NativeStreamBurnerBridge {
     if (_retryAttempt < _maxRetryAttempts && _lastRtmpUrl != null) {
       _retryAttempt++;
       _setStatus(NativeStreamStatus.reconnecting);
-      final delaySeconds = 2 * _retryAttempt;
+      final delaySeconds = (_retryAttempt * 2).clamp(2, 20);
 
       debugPrint(
         '[NativeStreamBurnerBridge] Network drop detected ($reason). Retrying in $delaySeconds s (Attempt $_retryAttempt/$_maxRetryAttempts)...',
@@ -564,6 +580,8 @@ class NativeStreamBurnerBridge {
       debugPrint(
         '[NativeStreamBurnerBridge] updateScoreboardData error: ${e.message}',
       );
+    } on MissingPluginException {
+      // Ignored in unit/widget test environments without native channel
     }
   }
 
@@ -695,10 +713,12 @@ class NativeStreamBurnerBridge {
   Future<Uint8List?> capturePreviewJpeg({int quality = 55, int maxWidth = 854}) async {
     if (!isStreaming && !_isRecording) return null;
     try {
-      final bytes = await _methodChannel.invokeMethod<Uint8List>('capturePreviewJpeg', {
-        'quality': quality,
-        'maxWidth': maxWidth,
-      });
+      final bytes = await _methodChannel
+          .invokeMethod<Uint8List>('capturePreviewJpeg', {
+            'quality': quality,
+            'maxWidth': maxWidth,
+          })
+          .timeout(const Duration(milliseconds: 650), onTimeout: () => null);
       return bytes;
     } catch (_) {
       return null;

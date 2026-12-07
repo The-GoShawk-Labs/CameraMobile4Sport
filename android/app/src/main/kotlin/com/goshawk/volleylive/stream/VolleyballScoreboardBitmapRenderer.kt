@@ -446,7 +446,7 @@ class VolleyballScoreboardBitmapRenderer(
 
     private fun resolveClockText(rawClock: String): String {
         val trimmed = rawClock.trim()
-        if (trimmed.isNotEmpty() && trimmed != "00:00" && trimmed != "00:00:00") {
+        if (trimmed.isNotEmpty()) {
             lastValidMatchClock = trimmed
             return trimmed
         }

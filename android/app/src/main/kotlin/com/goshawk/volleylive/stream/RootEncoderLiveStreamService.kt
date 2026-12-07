@@ -9,6 +9,10 @@ import android.media.MediaCodec
 import android.media.MediaCodecInfo
 import android.media.MediaCodecList
 import android.media.MediaFormat
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
+import android.net.NetworkRequest
 import android.os.Build
 import android.os.Handler
 import android.util.Log
@@ -19,15 +23,11 @@ import android.view.WindowManager
 import com.pedro.common.AudioCodec
 import com.pedro.common.ConnectChecker
 import com.pedro.common.VideoCodec
-import com.pedro.encoder.BaseEncoder
 import com.pedro.encoder.input.gl.render.filters.`object`.ImageObjectFilterRender
 import com.pedro.encoder.input.video.CameraCallbacks
 import com.pedro.encoder.input.video.CameraHelper
 import com.pedro.encoder.utils.CodecUtil
 import com.pedro.encoder.utils.gl.AspectRatioMode
-import com.pedro.encoder.video.FormatVideoEncoder
-import com.pedro.encoder.video.GetVideoData
-import com.pedro.encoder.video.VideoEncoder
 import com.pedro.library.base.Camera2Base
 import com.pedro.library.base.recording.RecordController
 import com.pedro.library.rtmp.RtmpCamera2
@@ -41,171 +41,12 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-
-/**
- * WĹ‚asny VideoEncoder wymuszajÄ…cy przestrzeĹ„ barw BT.709 oraz ograniczony zakres YUV (Limited Range).
- * Zapobiega oznaczaniu klatek przez enkoder MediaCodec jako JPEG full range (yuvj420p)
- * i eliminuje ostrzeĹĽenie FFmpeg: "deprecated pixel format used, make sure you did set range correctly (yuvj420p)".
- */
-private class Bt709VideoEncoder(getVideoData: GetVideoData) : VideoEncoder(getVideoData) {
-    override fun prepareVideoEncoder(
-        width: Int,
-        height: Int,
-        fps: Int,
-        bitRate: Int,
-        rotation: Int,
-        iFrameInterval: Int,
-        formatVideoEncoder: FormatVideoEncoder,
-        profile: Int,
-        level: Int
-    ): Boolean {
-        return try {
-            val fPrepared = BaseEncoder::class.java.getDeclaredField("prepared").apply { isAccessible = true }
-            if (fPrepared.getBoolean(this)) {
-                stop()
-            }
-
-            require(width % 2 == 0) { "Invalid width: $width, must be an even value" }
-            require(height % 2 == 0) { "Invalid height: $height, must be an even value" }
-            require(fps > 0) { "Invalid fps: $fps, must be higher than 0" }
-
-            val fWidth = VideoEncoder::class.java.getDeclaredField("width").apply { isAccessible = true }
-            val fHeight = VideoEncoder::class.java.getDeclaredField("height").apply { isAccessible = true }
-            val fFps = VideoEncoder::class.java.getDeclaredField("fps").apply { isAccessible = true }
-            val fBitRate = VideoEncoder::class.java.getDeclaredField("bitRate").apply { isAccessible = true }
-            val fRotation = VideoEncoder::class.java.getDeclaredField("rotation").apply { isAccessible = true }
-            val fIFrame = VideoEncoder::class.java.getDeclaredField("iFrameInterval").apply { isAccessible = true }
-            val fFormat = VideoEncoder::class.java.getDeclaredField("formatVideoEncoder").apply { isAccessible = true }
-            val fProfile = VideoEncoder::class.java.getDeclaredField("profile").apply { isAccessible = true }
-            val fLevel = VideoEncoder::class.java.getDeclaredField("level").apply { isAccessible = true }
-            val fCodec = BaseEncoder::class.java.getDeclaredField("codec").apply { isAccessible = true }
-            val fInputSurface = VideoEncoder::class.java.getDeclaredField("inputSurface").apply { isAccessible = true }
-            val fRunning = BaseEncoder::class.java.getDeclaredField("running").apply { isAccessible = true }
-            val fIsBufferMode = BaseEncoder::class.java.getDeclaredField("isBufferMode").apply { isAccessible = true }
-
-            fWidth.setInt(this, width)
-            fHeight.setInt(this, height)
-            fFps.setInt(this, fps)
-            fBitRate.setInt(this, bitRate)
-            fRotation.setInt(this, rotation)
-            fIFrame.setInt(this, iFrameInterval)
-            fFormat.set(this, formatVideoEncoder)
-            fProfile.setInt(this, profile)
-            fLevel.setInt(this, level)
-            fIsBufferMode.setBoolean(this, formatVideoEncoder != FormatVideoEncoder.SURFACE)
-
-            val encoder = chooseEncoder(type) ?: run {
-                Log.e("Bt709VideoEncoder", "Valid encoder not found for $type")
-                return false
-            }
-            Log.i("Bt709VideoEncoder", "Encoder selected: ${encoder.name}")
-
-            val codecInstance = MediaCodec.createByCodecName(encoder.name)
-            fCodec.set(this, codecInstance)
-
-            val formatW: Int
-            val formatH: Int
-            if (rotation == 90 || rotation == 270) {
-                formatW = height
-                formatH = width
-            } else {
-                formatW = width
-                formatH = height
-            }
-
-            val mediaFormat = MediaFormat.createVideoFormat(type, formatW, formatH)
-            Log.i("Bt709VideoEncoder", "Prepare video info: ${formatVideoEncoder.name}, ${formatW}x${formatH}")
-            mediaFormat.setInteger("color-format", formatVideoEncoder.getFormatCodec())
-            mediaFormat.setInteger("max-input-size", 0)
-            mediaFormat.setInteger("bitrate", bitRate)
-            mediaFormat.setInteger("frame-rate", fps)
-            mediaFormat.setInteger("i-frame-interval", iFrameInterval)
-
-            // 1. Wymuszenie staĹ‚ego bitrate CBR (Constant Bitrate)
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
-                mediaFormat.setInteger(
-                    MediaFormat.KEY_BITRATE_MODE,
-                    MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_CBR
-                )
-            } else {
-                mediaFormat.setInteger("bitrate-mode", 2)
-            }
-
-            // 2. CaĹ‚kowite wyĹ‚Ä…czenie klatek B-frames (Zero B-frames) - eliminuje buforowanie "pipelineFull"
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                mediaFormat.setInteger(MediaFormat.KEY_MAX_B_FRAMES, 0)
-            } else {
-                mediaFormat.setInteger("max-bframes", 0)
-            }
-            mediaFormat.setInteger("vendor.qti-ext-enc-b-frames.num-b-frames", 0)
-
-            // 3. Ultra-niskie opĂłĹşnienie (Zero-Latency / Low-Latency mode) dla Android API 30+ (R)
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                mediaFormat.setInteger(MediaFormat.KEY_LOW_LATENCY, 1)
-                mediaFormat.setInteger(MediaFormat.KEY_LATENCY, 0)
-            } else {
-                mediaFormat.setInteger("low-latency", 1)
-                mediaFormat.setInteger("latency", 0)
-            }
-
-            // 4. Priorytet czasu rzeczywistego (0 = Realtime, streaming na ĹĽywo)
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-                mediaFormat.setInteger(MediaFormat.KEY_PRIORITY, 0)
-            } else {
-                mediaFormat.setInteger("priority", 0)
-            }
-
-            if (profile > 0) mediaFormat.setInteger("profile", profile)
-            if (level > 0) mediaFormat.setInteger("level", level)
-
-            // 5. BT.709 ColorStandard & Limited ColorRange to avoid FFmpeg deprecated pixel format (yuvj420p)
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
-                mediaFormat.setInteger(MediaFormat.KEY_COLOR_STANDARD, MediaFormat.COLOR_STANDARD_BT709)
-                mediaFormat.setInteger(MediaFormat.KEY_COLOR_RANGE, MediaFormat.COLOR_RANGE_LIMITED)
-                mediaFormat.setInteger(MediaFormat.KEY_COLOR_TRANSFER, MediaFormat.COLOR_TRANSFER_SDR_VIDEO)
-            }
-
-            setCallback()
-
-            try {
-                codecInstance.configure(mediaFormat, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
-            } catch (e: Exception) {
-                Log.w("Bt709VideoEncoder", "Codec rejected BT.709 color keys: ${e.message}, retrying standard format")
-                codecInstance.reset()
-                val fallbackFormat = MediaFormat.createVideoFormat(type, formatW, formatH)
-                fallbackFormat.setInteger("color-format", formatVideoEncoder.getFormatCodec())
-                fallbackFormat.setInteger("max-input-size", 0)
-                fallbackFormat.setInteger("bitrate", bitRate)
-                fallbackFormat.setInteger("frame-rate", fps)
-                fallbackFormat.setInteger("i-frame-interval", iFrameInterval)
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
-                    fallbackFormat.setInteger("bitrate-mode", 2)
-                }
-                fallbackFormat.setInteger("max-bframes", 0)
-                fallbackFormat.setInteger("priority", 0)
-                if (profile > 0) fallbackFormat.setInteger("profile", profile)
-                if (level > 0) fallbackFormat.setInteger("level", level)
-                codecInstance.configure(fallbackFormat, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
-            }
-
-            fRunning.setBoolean(this, false)
-
-            if (formatVideoEncoder == FormatVideoEncoder.SURFACE && Build.VERSION.SDK_INT >= Build.VERSION_CODES.JELLY_BEAN_MR2) {
-                fIsBufferMode.setBoolean(this, false)
-                val surface = codecInstance.createInputSurface()
-                fInputSurface.set(this, surface)
-            }
-
-            fPrepared.setBoolean(this, true)
-            Log.i("Bt709VideoEncoder", "prepared with BT.709 limited color format")
-            true
-        } catch (e: Exception) {
-            Log.e("Bt709VideoEncoder", "Create VideoEncoder failed: ${e.message}", e)
-            stop()
-            false
-        }
-    }
-}
+import java.net.Inet4Address
+import java.net.InetAddress
+import java.net.InetSocketAddress
+import java.net.Socket
+import java.net.URI
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * Hardware-accelerated RTMP/RTMPS streaming service powered by pedroSG94/RootEncoder (v2.5.4).
@@ -246,13 +87,13 @@ class RootEncoderLiveStreamService(
     @Volatile
     private var currentFps = 30
     @Volatile
-    private var currentVideoBitrate = 4_000_000
+    private var currentVideoBitrate = 6_800_000
     @Volatile
     private var currentAudioBitrate = 128_000
     @Volatile
     private var currentAudioSampleRate = 48_000
     @Volatile
-    private var currentGopSeconds = 1.0f
+    private var currentGopSeconds = 2.0f
     @Volatile
     private var currentAnchorPosition = "topLeft"
     @Volatile
@@ -271,11 +112,21 @@ class RootEncoderLiveStreamService(
 
     private var reconnectJob: Job? = null
     private var aeFpsJob: Job? = null
+    private var keyframeJob: Job? = null
     @Volatile
     private var isReconfiguring = false
+    @Volatile
+    private var isStartingStream = false
+    @Volatile
+    private var isReconnectingNative = false
+    @Volatile
+    private var hasTerminalError = false
     private var lastEndpointUrl: String? = null
     private var retryCount = 0
-    private val maxRetries = 3
+    private val maxRetries = 120
+    private val maxReconnectDurationMs = 30 * 60 * 1000L // 30 minut ciągłego ponawiania podczas meczu
+    private var reconnectStartedAtMs = 0L
+    private var networkCallback: ConnectivityManager.NetworkCallback? = null
 
     @Volatile
     private var isUserStopped = false
@@ -294,6 +145,10 @@ class RootEncoderLiveStreamService(
     var onStatusEvent: ((status: String, details: Map<String, Any>?) -> Unit)? = null
 
     init {
+        try {
+            System.setProperty("java.net.preferIPv4Stack", "true")
+            System.setProperty("java.net.preferIPv6Addresses", "false")
+        } catch (_: Exception) {}
         ensureCameraInstance()
         initOrientationListener()
     }
@@ -338,9 +193,6 @@ class RootEncoderLiveStreamService(
             glStream.deAttachPreview()
             st.setDefaultBufferSize(currentWidth.coerceAtLeast(1), currentHeight.coerceAtLeast(1))
             val isPortrait = currentHeight > currentWidth
-            val rotation = resolveDeviceRotation(currentWidth, currentHeight, isPortrait)
-            val cameraOrientation = if (rotation == 0) 270 else rotation - 90
-            glStream.setCameraOrientation(cameraOrientation)
             glStream.setAspectRatioMode(AspectRatioMode.Adjust)
             glStream.setIsPortrait(isPortrait)
             glStream.setPreviewResolution(currentWidth, currentHeight)
@@ -409,7 +261,7 @@ class RootEncoderLiveStreamService(
         }
 
         var rotation = if (isPortrait) {
-            if (deviceOrientationDegrees == 180 || displayDegrees == 180) 180 else 0 // Wymuszenie orientacji poziomej (landscape 0/180)
+            if (deviceOrientationDegrees == 270 || displayDegrees == 270) 270 else 90
         } else {
             if (deviceOrientationDegrees == 180 || displayDegrees == 180) 180 else 0
         }
@@ -451,18 +303,6 @@ class RootEncoderLiveStreamService(
             Log.d(TAG, "Adaptive bitrate changed on fly: ${bps / 1000} kbps")
         }.apply {
             setMaxBitrate(currentVideoBitrate)
-        }
-
-        // Install BT.709 video encoder to avoid FFmpeg "deprecated pixel format used (yuvj420p)"
-        try {
-            val getVideoDataField = Camera2Base::class.java.getDeclaredField("getVideoData").apply { isAccessible = true }
-            val getVideoData = getVideoDataField.get(instance) as GetVideoData
-            val customVideoEncoder = Bt709VideoEncoder(getVideoData)
-            val videoEncoderField = Camera2Base::class.java.getDeclaredField("videoEncoder").apply { isAccessible = true }
-            videoEncoderField.set(instance, customVideoEncoder)
-            Log.i(TAG, "Bt709VideoEncoder successfully installed on RtmpCamera2")
-        } catch (e: Exception) {
-            Log.w(TAG, "Could not install Bt709VideoEncoder, using default VideoEncoder: ${e.message}")
         }
 
         instance.setCameraCallbacks(object : CameraCallbacks {
@@ -522,7 +362,7 @@ class RootEncoderLiveStreamService(
         width: Int = 1920,
         height: Int = 1080,
         fps: Int = 30,
-        videoBitrate: Int = 4_000_000,
+        videoBitrate: Int = 6_800_000,
         audioBitrate: Int = 128_000,
         gopSeconds: Float = 2.0f,
         audioSampleRate: Int = 48_000,
@@ -538,8 +378,8 @@ class RootEncoderLiveStreamService(
         val rotation = resolveDeviceRotation(rawWidth, rawHeight, targetPortrait)
         val portrait = (rotation == 90 || rotation == 270)
 
-        // Landscape: 1920x1080 (16:9, rotation 0Â° or 180Â°)
-        // Portrait: 1080x1920 (9:16, rotation 90Â° or 270Â°)
+        // Landscape: 1920x1080 (16:9, rotation 0° or 180°)
+        // Portrait: 1080x1920 (9:16, rotation 90° or 270°)
         val safeWidth = (if (portrait) minOf(rawWidth, rawHeight) else maxOf(rawWidth, rawHeight)) and 1.inv()
         val safeHeight = (if (portrait) maxOf(rawWidth, rawHeight) else minOf(rawWidth, rawHeight)) and 1.inv()
         val safeFps = fps.coerceIn(15, 60)
@@ -567,7 +407,7 @@ class RootEncoderLiveStreamService(
         return when {
             bitrate in 500..50_000 -> bitrate * 1000 // Convert kbps (e.g. 3500-4500) to bps
             bitrate > 50_000 -> bitrate
-            else -> 4_000_000
+            else -> 6_800_000
         }
     }
 
@@ -586,7 +426,11 @@ class RootEncoderLiveStreamService(
         onError: (String) -> Unit = {}
     ) {
         isUserStopped = false
+        isReconnectingNative = false
+        hasTerminalError = false
         retryCount = 0
+        reconnectStartedAtMs = 0L
+        registerNetworkCallback()
 
         initialize(
             width = width,
@@ -601,6 +445,7 @@ class RootEncoderLiveStreamService(
 
         val endpoint = buildEndpointUrl(rtmpUrl, streamKey)
         if (endpoint.isEmpty()) {
+            hasTerminalError = true
             val err = "Brak poprawnego adresu docelowego RTMP/RTMPS"
             onStatusEvent?.invoke("ERROR", mapOf("error" to err))
             onError(err)
@@ -620,11 +465,14 @@ class RootEncoderLiveStreamService(
 
         scope.launch {
             try {
-                executeStartStreamInternal(endpoint)
+                val reachableEndpoint = resolveReachableEndpointUrl(endpoint)
+                lastEndpointUrl = reachableEndpoint
+                executeStartStreamInternal(reachableEndpoint)
                 onSuccess()
             } catch (e: Exception) {
                 Log.e(TAG, "startStream failed: ${e.message}", e)
-                val msg = e.message ?: "BĹ‚Ä…d uruchomienia enkodera sprzÄ™towego RootEncoder"
+                hasTerminalError = true
+                val msg = e.message ?: "Błąd uruchomienia enkodera sprzętowego RootEncoder"
                 onStatusEvent?.invoke("ERROR", mapOf("error" to msg))
                 onError(msg)
             }
@@ -633,106 +481,157 @@ class RootEncoderLiveStreamService(
 
     @Synchronized
     private fun executeStartStreamInternal(endpoint: String) {
-        val camera = ensureCameraInstance()
-        val isAlreadyRecording = camera.isRecording || isRecordingActive
-        val isPortraitMode = currentHeight > currentWidth
-        val rotation = resolveDeviceRotation(currentWidth, currentHeight, isPortraitMode)
-
-        if (!isAlreadyRecording) {
-            detachSharedPreviewIfAttached(camera)
-            if (camera.isStreaming) {
-                try {
-                    camera.stopStream()
-                } catch (_: Exception) {}
-            }
-            if (camera.isOnPreview) {
-                try {
-                    camera.stopPreview()
-                } catch (_: Exception) {}
-            }
-            try {
-                camera.resetVideoEncoder()
-            } catch (_: Exception) {}
-
-            camera.forceCodecType(CodecUtil.CodecType.HARDWARE, CodecUtil.CodecType.HARDWARE)
-            camera.setVideoCodec(VideoCodec.H264)
-            camera.setAudioCodec(AudioCodec.AAC)
-            (camera.glInterface as? GlStreamInterface)?.setAspectRatioMode(AspectRatioMode.Adjust)
-
+        isStartingStream = true
+        try {
+            val camera = ensureCameraInstance()
+            val isAlreadyRecording = camera.isRecording || isRecordingActive
+            val isPortraitMode = currentHeight > currentWidth
+            val rotation = resolveDeviceRotation(currentWidth, currentHeight, isPortraitMode)
             val baseWidth = maxOf(currentWidth, currentHeight)
             val baseHeight = minOf(currentWidth, currentHeight)
-
-            // Przygotowanie enkodera wideo w trybie Zero-Latency (Baseline / no B-frames, CBR, krĂłtki GOP 1-2s)
-            val videoPrepared = prepareVideoEncoderWithZeroLatency(camera, baseWidth, baseHeight, rotation)
-
-            if (!videoPrepared) {
-                throw IllegalStateException("SprzÄ™towy enkoder MediaCodec H.264 odrzuciĹ‚ konfiguracjÄ™ ${currentWidth}x${currentHeight}@${currentFps}fps (rot=$rotation)")
+            val iFrameInterval = maxOf(1, currentGopSeconds.toInt())
+            val safeW = if (baseWidth == 1920) 1920 else (baseWidth and 15.inv())
+            val safeH = if (baseHeight == 1080) 1080 else (baseHeight and 15.inv())
+            val safeRotation = when (rotation) {
+                90, 180, 270 -> rotation
+                else -> 0
             }
 
-            // AAC 128 kbps, 48000 Hz stereo from device microphone (fallback to 44100 Hz if needed)
-            val audioPrepared = camera.prepareAudio(
-                currentAudioBitrate,
-                currentAudioSampleRate,
-                true,
-                false,
-                false
-            ) || camera.prepareAudio(
-                128_000,
-                44_100,
-                true,
-                false,
-                false
-            )
-
-            if (!audioPrepared) {
-                Log.w(TAG, "Hardware AAC audio preparation returned false; proceeding with video stream")
-            }
-            try {
-                if (isAudioMuted) camera.disableAudio() else camera.enableAudio()
-            } catch (_: Exception) {}
-
-            // Lock OpenGL rendering to strict target FPS
-            camera.forceFpsLimit(true)
-
-            // Start physical camera preview session before RTMP streaming
-            val facing = camera.cameraFacing
-            if (!camera.isOnPreview) {
+            if (!isAlreadyRecording) {
+                detachSharedPreviewIfAttached(camera)
+                if (camera.isStreaming) {
+                    try {
+                        camera.stopStream()
+                    } catch (_: Exception) {}
+                }
+                if (camera.isOnPreview) {
+                    try {
+                        camera.stopPreview()
+                    } catch (_: Exception) {}
+                }
                 try {
-                    camera.startPreview(facing, baseWidth, baseHeight, currentFps, rotation)
-                } catch (e: Exception) {
-                    Log.w(TAG, "startPreview warning: ${e.message}")
+                    camera.resetVideoEncoder()
+                } catch (_: Exception) {}
+
+                camera.forceCodecType(CodecUtil.CodecType.HARDWARE, CodecUtil.CodecType.HARDWARE)
+                camera.setVideoCodec(VideoCodec.H264)
+                camera.setAudioCodec(AudioCodec.AAC)
+                (camera.glInterface as? GlStreamInterface)?.let { glStream ->
+                    glStream.setAspectRatioMode(AspectRatioMode.Adjust)
+                    glStream.setIsPortrait(isPortraitMode)
+                }
+
+                // Przygotowanie enkodera wideo (AVCProfileHigh -> Main -> Baseline -> Default)
+                val videoPrepared = prepareVideoEncoderWithZeroLatency(camera, baseWidth, baseHeight, safeRotation)
+
+                if (!videoPrepared) {
+                    throw IllegalStateException("Sprzętowy enkoder MediaCodec H.264 odrzucił konfigurację ${currentWidth}x${currentHeight}@${currentFps}fps (rot=$rotation)")
+                }
+
+                // AAC 128 kbps, 48000 Hz stereo from device microphone (fallback to 44100 Hz if needed)
+                val audioPrepared = camera.prepareAudio(
+                    currentAudioBitrate,
+                    currentAudioSampleRate,
+                    true,
+                    false,
+                    false
+                ) || camera.prepareAudio(
+                    128_000,
+                    44_100,
+                    true,
+                    false,
+                    false
+                )
+
+                if (!audioPrepared) {
+                    Log.w(TAG, "Hardware AAC audio preparation returned false; proceeding with video stream")
+                }
+                applyAudioMuteState(camera)
+
+                // Nie dławimy programowo klatek przez FpsLimiter; kamera utrzymuje stały AE FPS Range
+                camera.forceFpsLimit(false)
+
+                // Start physical camera preview session before attaching GL preview/scoreboard filters and starting RTMP stream
+                val facing = camera.cameraFacing
+                if (!camera.isOnPreview) {
+                    try {
+                        camera.startPreview(facing, baseWidth, baseHeight, currentFps, rotation)
+                    } catch (e: Exception) {
+                        Log.w(TAG, "startPreview warning: ${e.message}")
+                    }
+                }
+
+                // Enforce constant AE FPS Range (e.g. [30, 30] or [60, 60]) preventing indoor light frame-drops
+                enforceFixedAeFpsRange(currentFps)
+            }
+
+            // Konfiguracja bufora wyjściowego RTMP i gniazda sieciowego (streamClient)
+            try {
+                camera.streamClient.clearCache()
+                camera.streamClient.resizeCache(newSize = 60)
+            } catch (_: Exception) {}
+            camera.streamClient.setLogs(false)
+            camera.streamClient.setReTries(2)
+
+            bitrateAdapter?.setMaxBitrate(currentVideoBitrate)
+            bitrateAdapter?.reset()
+
+            try {
+                camera.startStream(endpoint)
+            } catch (e: Exception) {
+                Log.w(TAG, "startStream threw exception (${e.message}); attempting fallback with default H.264 profile")
+                if (!isAlreadyRecording) {
+                    try {
+                        camera.resetVideoEncoder()
+                    } catch (_: Exception) {}
+                    val fallbackPrepared = camera.prepareVideo(
+                        safeW,
+                        safeH,
+                        currentFps,
+                        currentVideoBitrate,
+                        iFrameInterval,
+                        safeRotation
+                    )
+                    if (!fallbackPrepared) {
+                        throw e
+                    }
+                    val audioFallbackPrepared = camera.prepareAudio(
+                        currentAudioBitrate,
+                        currentAudioSampleRate,
+                        true,
+                        false,
+                        false
+                    ) || camera.prepareAudio(
+                        128_000,
+                        44_100,
+                        true,
+                        false,
+                        false
+                    )
+                    if (!audioFallbackPrepared) {
+                        Log.w(TAG, "Audio fallback prepareAudio returned false")
+                    }
+                    applyAudioMuteState(camera)
+                    camera.startStream(endpoint)
+                } else {
+                    throw e
                 }
             }
 
-            // Enforce constant AE FPS Range (e.g. [30, 30] or [60, 60]) preventing indoor light frame-drops
-            enforceFixedAeFpsRange(currentFps)
+            if (!isAlreadyRecording) {
+                // Attach shared SurfaceTexture preview & OpenGL scoreboard filter AFTER startStream initializes GlStreamInterface
+                attachSharedPreviewIfPossible(camera)
+                attachAndRefreshScoreboardFilter(camera)
+            }
+
+            Log.i(
+                TAG,
+                "RootEncoder hardware stream started: ${currentWidth}x${currentHeight}@${currentFps}fps (rot=$rotation), " +
+                    "bitrate=${currentVideoBitrate / 1000}kbps, anchor=$currentAnchorPosition"
+            )
+        } finally {
+            isStartingStream = false
         }
-
-        // Konfiguracja bufora wyjĹ›ciowego RTMP i gniazda sieciowego (streamClient)
-        try {
-            camera.streamClient.clearCache()
-            camera.streamClient.resizeCache(newSize = 60)
-        } catch (_: Exception) {}
-        camera.streamClient.setLogs(false)
-        camera.streamClient.setReTries(5)
-
-        bitrateAdapter?.setMaxBitrate(currentVideoBitrate)
-        bitrateAdapter?.reset()
-
-        camera.startStream(endpoint)
-
-        if (!isAlreadyRecording) {
-            // Attach shared SurfaceTexture preview after glInterface is started so local PIP stays live
-            attachSharedPreviewIfPossible(camera)
-
-            // Attach OpenGL ES scoreboard filter and upload initial bitmap texture once
-            attachAndRefreshScoreboardFilter(camera)
-        }
-        Log.i(
-            TAG,
-            "RootEncoder hardware stream started: ${currentWidth}x${currentHeight}@${currentFps}fps (rot=$rotation), " +
-                "bitrate=${currentVideoBitrate / 1000}kbps, anchor=$currentAnchorPosition"
-        )
     }
 
     /**
@@ -829,7 +728,7 @@ class RootEncoderLiveStreamService(
                 camera.streamClient.resizeCache(newSize = 60)
             } catch (_: Exception) {}
             camera.streamClient.setLogs(false)
-            camera.streamClient.setReTries(5)
+            camera.streamClient.setReTries(2)
 
             bitrateAdapter?.setMaxBitrate(targetBitrate)
             bitrateAdapter?.reset()
@@ -865,9 +764,10 @@ class RootEncoderLiveStreamService(
             if (!audioPrepared) {
                 Log.w(TAG, "reconfigureStream: prepareAudio returned false")
             }
+            applyAudioMuteState(camera)
 
-            // Wymuszenie staĹ‚ego limitu FPS w GL pipeline
-            camera.forceFpsLimit(true)
+            // Nie dławimy programowo klatek przez FpsLimiter; kamera utrzymuje stały AE FPS Range
+            camera.forceFpsLimit(false)
 
             // 8. Ponowne otwarcie sesji kamery (startPreview)
             try {
@@ -880,21 +780,20 @@ class RootEncoderLiveStreamService(
             // 9. Wymuszenie staĹ‚ego zakresu AE FPS w Camera2 (np. [30, 30] lub [60, 60])
             enforceFixedAeFpsRange(currentFps)
 
-            // 10. Ponowne podpiÄ™cie powierzchni podglÄ…du (SurfaceTexture)
-            attachSharedPreviewIfPossible(camera)
-
-            // 11. Ponowne odĹ›wieĹĽenie filtru scoreboardu
-            attachAndRefreshScoreboardFilter(camera)
-
-            // 12. JeĹ›li transmisja byĹ‚a aktywna, wznĂłw nadawanie RTMP
+            // 10. JeĹ›li transmisja byĹ‚a aktywna, wznĂłw nadawanie RTMP (uruchamia GlStreamInterface)
             if (wasStreaming && !endpoint.isNullOrEmpty()) {
                 try {
                     camera.startStream(endpoint)
                     isStreamingActive = true
+                    startKeyframeTimer()
                 } catch (e: Exception) {
                     Log.e(TAG, "reconfigureStream: restart stream failed: ${e.message}", e)
                 }
             }
+
+            // 11. Ponowne podpiÄ™cie powierzchni podglÄ…du (SurfaceTexture) i filtru scoreboardu po starcie GL
+            attachSharedPreviewIfPossible(camera)
+            attachAndRefreshScoreboardFilter(camera)
 
             Log.i(TAG, "reconfigureStream completed successfully: ${currentWidth}x${currentHeight}@${currentFps}fps")
             onStatusEvent?.invoke(
@@ -938,7 +837,10 @@ class RootEncoderLiveStreamService(
         // Zachowaj pełne 1920x1080 (bez obcinania 1080 -> 1072) lub wyrównaj do makrobloków 16 (np. 1280x720)
         val safeW = if (rawW == 1920) 1920 else (rawW and 15.inv())
         val safeH = if (rawH == 1080) 1080 else (rawH and 15.inv())
-        val safeRotation = if (rotation == 180) 180 else 0
+        val safeRotation = when (rotation) {
+            90, 180, 270 -> rotation
+            else -> 0
+        }
 
         // KROK 1: AVCProfileHigh (CABAC, optymalne dla transmisji sportowej / YouTube Live / wysokiej ostrości)
         val highPrepared = camera.prepareVideo(
@@ -1178,6 +1080,7 @@ class RootEncoderLiveStreamService(
                            data.colorB != lastScoreboardData.colorB
 
         val clockChanged = resolvedClock != lastScoreboardData.matchClock
+        val clockWasReset = clockChanged && (resolvedClock == "00:00" || resolvedClock == "00:00:00")
 
         val normalizedData = data.copy(
             anchorPosition = currentAnchorPosition,
@@ -1189,10 +1092,10 @@ class RootEncoderLiveStreamService(
 
         val filter = scoreboardFilter ?: return
 
-        // JeĹ›li zmieniĹ‚y siÄ™ punkty, sety, serwujÄ…cy lub styl - renderujemy i wrzucamy do GL natychmiast.
-        // JeĹ›li zmieniĹ‚ siÄ™ tylko zegar meczowy - ograniczamy taktowanie do max 2x/s, eliminujÄ…c "pipelineFull: too many frames".
+        // Jeśli zmieniły się punkty, sety, serwujący, styl lub zresetowano zegar - renderujemy i wrzucamy do GL natychmiast.
+        // Jeśli zmienił się tylko zegar meczowy - ograniczamy taktowanie do max 2x/s, eliminując "pipelineFull: too many frames".
         val now = System.nanoTime()
-        val shouldUpload = scoreChanged || styleChanged || (clockChanged && (now - lastScoreboardUploadNs >= MIN_CLOCK_UPLOAD_INTERVAL_NS))
+        val shouldUpload = scoreChanged || styleChanged || clockWasReset || (clockChanged && (now - lastScoreboardUploadNs >= MIN_CLOCK_UPLOAD_INTERVAL_NS))
 
         if (shouldUpload) {
             val dirtySnapshot = if (styleChanged) renderer.forceRenderAndSnapshot() else renderer.renderAndSnapshotIfDirty()
@@ -1265,14 +1168,18 @@ class RootEncoderLiveStreamService(
     @Synchronized
     fun setAudioMuted(muted: Boolean) {
         isAudioMuted = muted
+        rtmpCamera2?.let { applyAudioMuteState(it) }
+    }
+
+    private fun applyAudioMuteState(camera: RtmpCamera2) {
         try {
-            if (muted) {
-                rtmpCamera2?.disableAudio()
+            if (isAudioMuted) {
+                camera.disableAudio()
             } else {
-                rtmpCamera2?.enableAudio()
+                camera.enableAudio()
             }
         } catch (e: Exception) {
-            Log.w(TAG, "setAudioMuted warning: ${e.message}")
+            Log.w(TAG, "applyAudioMuteState warning: ${e.message}")
         }
     }
 
@@ -1470,8 +1377,9 @@ class RootEncoderLiveStreamService(
                 false,
                 false
             )
+            applyAudioMuteState(camera)
 
-            camera.forceFpsLimit(true)
+            camera.forceFpsLimit(false)
             val facing = camera.cameraFacing
             if (!camera.isOnPreview) {
                 try {
@@ -1613,10 +1521,20 @@ class RootEncoderLiveStreamService(
             onResult(null)
             return
         }
+        val completed = AtomicBoolean(false)
+        val timeoutJob = scope.launch {
+            delay(550)
+            if (completed.compareAndSet(false, true)) {
+                onResult(null)
+            }
+        }
         try {
             camera.glInterface.takePhoto { bitmap ->
                 if (bitmap == null) {
-                    onResult(null)
+                    timeoutJob.cancel()
+                    if (completed.compareAndSet(false, true)) {
+                        onResult(null)
+                    }
                     return@takePhoto
                 }
                 scope.launch(Dispatchers.Default) {
@@ -1638,22 +1556,59 @@ class RootEncoderLiveStreamService(
                             scaled.recycle()
                         }
                         bitmap.recycle()
-                        onResult(out.toByteArray())
+                        timeoutJob.cancel()
+                        if (completed.compareAndSet(false, true)) {
+                            onResult(out.toByteArray())
+                        }
                     } catch (e: Exception) {
                         Log.w(TAG, "capturePreviewJpeg compress error: ${e.message}")
-                        onResult(null)
+                        timeoutJob.cancel()
+                        if (completed.compareAndSet(false, true)) {
+                            onResult(null)
+                        }
                     }
                 }
             }
         } catch (e: Exception) {
             Log.w(TAG, "capturePreviewJpeg error: ${e.message}")
-            onResult(null)
+            timeoutJob.cancel()
+            if (completed.compareAndSet(false, true)) {
+                onResult(null)
+            }
         }
+    }
+
+    private fun startKeyframeTimer() {
+        keyframeJob?.cancel()
+        keyframeJob = scope.launch {
+            while (!isUserStopped && !hasTerminalError) {
+                delay(2000L)
+                if (isUserStopped || hasTerminalError) break
+                val camera = rtmpCamera2 ?: break
+                if (camera.isStreaming) {
+                    try {
+                        camera.requestKeyFrame()
+                    } catch (e: Exception) {
+                        Log.w(TAG, "requestKeyFrame warning: ${e.message}")
+                    }
+                }
+            }
+        }
+    }
+
+    private fun stopKeyframeTimer() {
+        keyframeJob?.cancel()
+        keyframeJob = null
     }
 
     suspend fun stopStream() = withContext(Dispatchers.IO) {
         isUserStopped = true
         isStreamingActive = false
+        isReconnectingNative = false
+        hasTerminalError = false
+        reconnectStartedAtMs = 0L
+        unregisterNetworkCallback()
+        stopKeyframeTimer()
         reconnectJob?.cancel()
         reconnectJob = null
         bitrateAdapter?.reset()
@@ -1685,6 +1640,8 @@ class RootEncoderLiveStreamService(
     }
 
     fun release() {
+        unregisterNetworkCallback()
+        stopKeyframeTimer()
         try {
             orientationListener?.disable()
             orientationListener = null
@@ -1721,6 +1678,118 @@ class RootEncoderLiveStreamService(
         }
     }
 
+    /**
+     * Resolves RTMP/RTMPS endpoints to a reachable IPv4 address so Android routers with
+     * broken or local-only IPv6 advertisements do not fail Ktor SocketChannel with ENETUNREACH.
+     */
+    private fun resolveReachableEndpointUrl(endpoint: String): String {
+        val uri = try {
+            URI(endpoint.trim())
+        } catch (e: Exception) {
+            Log.w(TAG, "URI parse skipped for endpoint: ${e.message}")
+            return endpoint
+        }
+        val scheme = uri.scheme?.lowercase() ?: return endpoint
+        if (scheme != "rtmp" && scheme != "rtmps") return endpoint
+        val host = uri.host?.takeIf { it.isNotBlank() } ?: return endpoint
+        val port = if (uri.port > 0) uri.port else if (scheme == "rtmps") 443 else 1935
+        val path = uri.rawPath ?: ""
+        val query = uri.rawQuery?.let { "?$it" } ?: ""
+        val suffix = "$path$query"
+
+        val ipv4LiteralRegex = Regex("""^\d{1,3}(\.\d{1,3}){3}$""")
+        if (ipv4LiteralRegex.matches(host) || host.equals("localhost", ignoreCase = true)) {
+            return endpoint
+        }
+
+        val candidates = resolveHostCandidates(host)
+        val ipv4Candidates = candidates.filterIsInstance<Inet4Address>()
+
+        if (scheme == "rtmp") {
+            val reachableIpv4 = findFirstReachableIp(ipv4Candidates, port)
+                ?: ipv4Candidates.firstOrNull()?.hostAddress
+            if (!reachableIpv4.isNullOrBlank()) {
+                val resolved = "rtmp://$reachableIpv4:$port$suffix"
+                Log.i(TAG, "Resolved RTMP endpoint $host:$port -> $reachableIpv4:$port")
+                return resolved
+            }
+            return endpoint
+        }
+
+        // For rtmps:// check if Ktor's default InetAddress.getByName(host) route is reachable on port 443.
+        val defaultReachable = try {
+            val defaultAddr = InetAddress.getByName(host)
+            isTcpReachable(defaultAddr, port)
+        } catch (_: Exception) {
+            false
+        }
+        if (defaultReachable) {
+            return endpoint
+        }
+
+        val rtmpFallbackHost = when {
+            host.equals("a.rtmps.youtube.com", ignoreCase = true) -> "a.rtmp.youtube.com"
+            host.equals("b.rtmps.youtube.com", ignoreCase = true) -> "b.rtmp.youtube.com"
+            else -> host
+        }
+        val rtmpIpv4Candidates = resolveHostCandidates(rtmpFallbackHost).filterIsInstance<Inet4Address>()
+        val reachableRtmpIp = findFirstReachableIp(rtmpIpv4Candidates, 1935)
+            ?: rtmpIpv4Candidates.firstOrNull()?.hostAddress
+        if (!reachableRtmpIp.isNullOrBlank()) {
+            val fallbackUrl = "rtmp://$reachableRtmpIp:1935$suffix"
+            Log.w(TAG, "RTMPS $host:$port unreachable (IPv6/network); switching to IPv4 RTMP $reachableRtmpIp:1935")
+            return fallbackUrl
+        }
+        return endpoint
+    }
+
+    private fun resolveHostCandidates(host: String): List<InetAddress> {
+        val result = LinkedHashSet<InetAddress>()
+        try {
+            result.addAll(InetAddress.getAllByName(host))
+        } catch (e: Exception) {
+            Log.w(TAG, "InetAddress.getAllByName($host) warning: ${e.message}")
+        }
+        try {
+            val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+            if (cm != null) {
+                @Suppress("DEPRECATION")
+                for (network in cm.allNetworks) {
+                    val caps = cm.getNetworkCapabilities(network) ?: continue
+                    if (!caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)) continue
+                    try {
+                        result.addAll(network.getAllByName(host))
+                    } catch (_: Exception) {}
+                }
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "ConnectivityManager DNS lookup warning: ${e.message}")
+        }
+        // Always prioritize IPv4 addresses ahead of IPv6 addresses
+        return result.sortedBy { if (it is Inet4Address) 0 else 1 }
+    }
+
+    private fun findFirstReachableIp(addresses: List<InetAddress>, port: Int): String? {
+        for (addr in addresses) {
+            if (isTcpReachable(addr, port)) {
+                return addr.hostAddress
+            }
+        }
+        return null
+    }
+
+    private fun isTcpReachable(address: InetAddress, port: Int, timeoutMs: Int = 1500): Boolean {
+        return try {
+            Socket().use { socket ->
+                socket.connect(InetSocketAddress(address, port), timeoutMs)
+                true
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "TCP probe failed for ${address.hostAddress}:$port -> ${e.message}")
+            false
+        }
+    }
+
     // =========================================================================
     // ConnectChecker (RootEncoder callbacks)
     // =========================================================================
@@ -1735,13 +1804,20 @@ class RootEncoderLiveStreamService(
     override fun onConnectionSuccess() {
         Log.i(TAG, "RTMP connection SUCCESS")
         retryCount = 0
+        reconnectStartedAtMs = 0L
+        isReconnectingNative = false
+        hasTerminalError = false
         isStreamingActive = true
         bitrateAdapter?.setMaxBitrate(currentVideoBitrate)
         bitrateAdapter?.reset()
+        try {
+            rtmpCamera2?.setVideoBitrateOnFly(currentVideoBitrate)
+        } catch (_: Exception) {}
+        startKeyframeTimer()
         onStatusEvent?.invoke(
             "CONNECTED",
             mapOf(
-                "details" to "PoĹ‚Ä…czono z serwerem nadawczym (MediaCodec + OpenGL)",
+                "details" to "Połączono z serwerem nadawczym (MediaCodec + OpenGL)",
                 "bitrate" to currentVideoBitrate,
                 "fps" to currentFps,
                 "width" to currentWidth,
@@ -1754,43 +1830,145 @@ class RootEncoderLiveStreamService(
     override fun onConnectionFailed(reason: String) {
         Log.e(TAG, "RTMP connection failed: $reason")
         isStreamingActive = false
+        stopKeyframeTimer()
         if (isReconfiguring) {
             Log.i(TAG, "onConnectionFailed suppressed during reconfigureStream: $reason")
             return
         }
+        scheduleReconnect(reason)
+    }
 
+    private fun scheduleReconnect(reason: String, immediateDelayMs: Long? = null) {
         val endpoint = lastEndpointUrl
-        if (!isUserStopped && retryCount < maxRetries && !endpoint.isNullOrEmpty()) {
-            retryCount++
-            val delayMs = 2000L * retryCount
+        val nowMs = System.currentTimeMillis()
+        if (reconnectStartedAtMs == 0L) {
+            reconnectStartedAtMs = nowMs
+        }
+        val elapsedMs = nowMs - reconnectStartedAtMs
+        val canRetry = !isUserStopped &&
+            !hasTerminalError &&
+            retryCount < maxRetries &&
+            elapsedMs < maxReconnectDurationMs &&
+            !endpoint.isNullOrEmpty()
+
+        if (canRetry && endpoint != null) {
+            isReconnectingNative = true
+            if (immediateDelayMs == null) {
+                retryCount++
+            }
+            val delayMs = immediateDelayMs ?: when (retryCount) {
+                1 -> 2_000L
+                2 -> 4_000L
+                3 -> 8_000L
+                4 -> 15_000L
+                else -> 20_000L
+            }
             onStatusEvent?.invoke(
                 "RECONNECTING",
                 mapOf(
                     "attempt" to retryCount,
                     "maxAttempts" to maxRetries,
                     "delayMs" to delayMs,
-                    "details" to "BĹ‚Ä…d poĹ‚Ä…czenia ($reason). Ponawianie $retryCount/$maxRetries..."
+                    "details" to "Błąd połączenia ($reason). Ponawianie $retryCount/$maxRetries..."
                 )
             )
             reconnectJob?.cancel()
             reconnectJob = scope.launch {
                 delay(delayMs)
-                if (!isUserStopped) {
+                if (!isUserStopped && !hasTerminalError && !isReconfiguring) {
                     try {
-                        executeStartStreamInternal(endpoint)
+                        val isNetworkError = reason.contains("unreachable", ignoreCase = true) ||
+                            reason.contains("network", ignoreCase = true) ||
+                            reason.contains("route", ignoreCase = true) ||
+                            reason.contains("timeout", ignoreCase = true)
+                        val candidateBase = if (isNetworkError && endpoint.startsWith("rtmps://", ignoreCase = true)) {
+                            endpoint
+                                .replaceFirst("rtmps://", "rtmp://", ignoreCase = true)
+                                .replace("a.rtmps.youtube.com", "a.rtmp.youtube.com", ignoreCase = true)
+                                .replace("b.rtmps.youtube.com", "b.rtmp.youtube.com", ignoreCase = true)
+                        } else {
+                            endpoint
+                        }
+                        val resolvedEndpoint = resolveReachableEndpointUrl(candidateBase)
+                        lastEndpointUrl = resolvedEndpoint
+                        executeStartStreamInternal(resolvedEndpoint)
                     } catch (e: Exception) {
-                        Log.e(TAG, "Reconnect attempt failed: ${e.message}")
+                        Log.e(TAG, "Reconnect attempt $retryCount failed: ${e.message}")
+                        scheduleReconnect(e.message ?: "Błąd wznowienia połączenia RTMP")
                     }
                 }
             }
         } else {
+            isReconnectingNative = false
+            reconnectStartedAtMs = 0L
+            hasTerminalError = !isUserStopped
+            unregisterNetworkCallback()
+            stopKeyframeTimer()
             try {
-                rtmpCamera2?.stopStream()
+                if (rtmpCamera2?.isStreaming == true) {
+                    rtmpCamera2?.stopStream()
+                }
+                if (!isRecordingActive && rtmpCamera2?.isRecording != true && rtmpCamera2?.isOnPreview == true) {
+                    rtmpCamera2?.stopPreview()
+                }
             } catch (_: Exception) {}
-            onStatusEvent?.invoke(
-                "ERROR",
-                mapOf("error" to "BĹ‚Ä…d poĹ‚Ä…czenia RTMP: $reason")
-            )
+            if (!isUserStopped) {
+                onStatusEvent?.invoke(
+                    "ERROR",
+                    mapOf("error" to "Błąd połączenia RTMP: $reason")
+                )
+            }
+        }
+    }
+
+    @Synchronized
+    private fun registerNetworkCallback() {
+        if (networkCallback != null) return
+        val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return
+        val callback = object : ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: Network) {
+                triggerImmediateReconnectOnNetworkRestored()
+            }
+
+            override fun onCapabilitiesChanged(network: Network, networkCapabilities: NetworkCapabilities) {
+                val hasInternet = networkCapabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                val isValidated = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                    networkCapabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+                } else {
+                    true
+                }
+                if (hasInternet && isValidated) {
+                    triggerImmediateReconnectOnNetworkRestored()
+                }
+            }
+        }
+        try {
+            val request = NetworkRequest.Builder()
+                .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                .build()
+            cm.registerNetworkCallback(request, callback)
+            networkCallback = callback
+        } catch (e: Exception) {
+            Log.w(TAG, "registerNetworkCallback warning: ${e.message}")
+        }
+    }
+
+    @Synchronized
+    private fun unregisterNetworkCallback() {
+        val callback = networkCallback ?: return
+        networkCallback = null
+        try {
+            val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+            cm?.unregisterNetworkCallback(callback)
+        } catch (e: Exception) {
+            Log.w(TAG, "unregisterNetworkCallback warning: ${e.message}")
+        }
+    }
+
+    private fun triggerImmediateReconnectOnNetworkRestored() {
+        if (isReconnectingNative && !isUserStopped && !hasTerminalError && !isReconfiguring && !isStartingStream) {
+            Log.i(TAG, "Network restored while reconnecting RTMP -> triggering immediate reconnect")
+            scheduleReconnect("Sieć przywrócona", immediateDelayMs = 500L)
         }
     }
 
@@ -1808,31 +1986,53 @@ class RootEncoderLiveStreamService(
         )
     }
 
-    fun onBitrateRtmp(bitrate: Long) {
-        val congestion = rtmpCamera2?.streamClient?.hasCongestion() ?: false
-        bitrateAdapter?.adaptBitrate(bitrate, congestion)
+    fun onBitrateRtmp(@Suppress("UNUSED_PARAMETER") bitrate: Long) {
+        // Wyłączono dynamiczne obniżanie bitrate'u (YouTube Live CBR wymaga stałego bitrate np. 6800 kbps).
     }
 
     override fun onDisconnect() {
         Log.i(TAG, "RTMP disconnected")
         isStreamingActive = false
+        stopKeyframeTimer()
         bitrateAdapter?.reset()
-        if (isReconfiguring) {
-            Log.i(TAG, "onDisconnect suppressed during reconfigureStream")
+        if (isReconfiguring || isStartingStream || isReconnectingNative || isUserStopped || hasTerminalError) {
+            Log.i(
+                TAG,
+                "onDisconnect suppressed (reconfiguring=$isReconfiguring, starting=$isStartingStream, " +
+                    "reconnecting=$isReconnectingNative, userStopped=$isUserStopped, terminalError=$hasTerminalError)"
+            )
+            return
+        }
+        if (!lastEndpointUrl.isNullOrEmpty()) {
+            Log.w(TAG, "Unexpected RTMP disconnect -> scheduling automatic reconnect")
+            scheduleReconnect("Rozłączono z serwerem RTMP")
             return
         }
         onStatusEvent?.invoke(
             "DISCONNECTED",
-            mapOf("details" to "RozĹ‚Ä…czono z serwerem RTMP")
+            mapOf("details" to "Rozłączono z serwerem RTMP")
         )
     }
 
     override fun onAuthError() {
         Log.e(TAG, "RTMP authentication error")
         isStreamingActive = false
+        isReconnectingNative = false
+        reconnectStartedAtMs = 0L
+        hasTerminalError = true
+        unregisterNetworkCallback()
+        stopKeyframeTimer()
+        try {
+            if (rtmpCamera2?.isStreaming == true) {
+                rtmpCamera2?.stopStream()
+            }
+            if (!isRecordingActive && rtmpCamera2?.isRecording != true && rtmpCamera2?.isOnPreview == true) {
+                rtmpCamera2?.stopPreview()
+            }
+        } catch (_: Exception) {}
         onStatusEvent?.invoke(
             "ERROR",
-            mapOf("error" to "BĹ‚Ä…d autoryzacji klucza strumienia RTMP")
+            mapOf("error" to "Błąd autoryzacji klucza strumienia RTMP")
         )
     }
 

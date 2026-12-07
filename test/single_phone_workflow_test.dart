@@ -225,8 +225,9 @@ void main() {
       // Weryfikacja że jest przycisk lokalnej kamery w HUD
       expect(find.textContaining('KAMERA'), findsWidgets);
 
-      // Weryfikacja że są przyciski punktacji
-      expect(find.textContaining('TAP: +1'), findsWidgets);
+      // Weryfikacja że są przyciski punktacji (+ / -) dla obu drużyn
+      expect(find.byKey(const Key('score_plus_a')), findsOneWidget);
+      expect(find.byKey(const Key('score_plus_b')), findsOneWidget);
 
       await tester.pumpWidget(const SizedBox());
       await tester.pump();

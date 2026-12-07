@@ -1,10 +1,12 @@
 import 'dart:async';
+import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:go_router/go_router.dart';
 import 'package:provider/provider.dart';
 import 'package:volleylive/core/router/app_router.dart';
+import 'package:volleylive/core/services/power_guard_service.dart';
 import 'package:volleylive/core/services/wakelock_service.dart';
 import 'package:volleylive/core/theme/app_theme.dart';
 import 'package:volleylive/data/models/p2p_message.dart';
@@ -37,7 +39,8 @@ class PhoneACameraScreen extends StatefulWidget {
   State<PhoneACameraScreen> createState() => _PhoneACameraScreenState();
 }
 
-class _PhoneACameraScreenState extends State<PhoneACameraScreen> {
+class _PhoneACameraScreenState extends State<PhoneACameraScreen>
+    with WidgetsBindingObserver {
   final GlobalKey _scoreboardBurnerKey = GlobalKey();
   late final ScoreboardWidgetBurner _scoreboardBurner;
   double _baseZoom = 1.0;
@@ -48,17 +51,32 @@ class _PhoneACameraScreenState extends State<PhoneACameraScreen> {
   VoidCallback? _p2pListener;
   VoidCallback? _statusSyncListener;
   StreamSubscription<P2PMessage>? _remoteCommandSub;
+  Future<void> _remoteCommandQueue = Future<void>.value();
   Timer? _nativeP2pPreviewTimer;
   bool _isCapturingNativeFrame = false;
+  bool _isRestoringCamera = false;
+  bool _isTransitioningNativeStream = false;
+  StreamingState _lastPhoneAStreamingState = StreamingState.idle;
   String? _lastBurnedSignature;
   String? _lastStatusSyncSignature;
+  bool _isBatteryOptIgnored = true;
+  bool _dismissedBatteryBanner = false;
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _scoreboardBurner = ScoreboardWidgetBurner(boundaryKey: _scoreboardBurnerKey);
-    // Phone A (tryb statywu "ustaw i zostaw"): zapobieganie wygaszaniu ekranu
+    // Phone A (tryb statywu "ustaw i zostaw"): zapobieganie wygaszaniu ekranu i uśpieniu procesu
     WakelockService.enable();
+    unawaited(
+      PowerGuardService.startBroadcastGuard(
+        withCameraMic: true,
+        title: 'VolleyLive — Kamera statywowa',
+        subtitle: 'Ochrona ciągłości wideo i sterowania P2P podczas meczu',
+      ),
+    );
+    unawaited(_refreshBatteryOptimizationStatus());
 
     WidgetsBinding.instance.addPostFrameCallback((_) async {
       if (!mounted) return;
@@ -76,6 +94,8 @@ class _PhoneACameraScreenState extends State<PhoneACameraScreen> {
         match.scoreEventsStream,
         currentSession: match.session,
         sessionStream: match.sessionStream,
+        matchClockStream: match.matchClockStream,
+        initialMatchClock: match.formattedMatchDuration,
       );
       final isNativeActive = NativeStreamBurnerBridge().isStreaming ||
           NativeStreamBurnerBridge().isRecording ||
@@ -102,12 +122,32 @@ class _PhoneACameraScreenState extends State<PhoneACameraScreen> {
       _remoteCommandSub?.cancel();
       _remoteCommandSub = p2p.remoteCommandsStream.listen((msg) {
         if (!mounted) return;
-        unawaited(_handleRemoteCommand(msg));
+        _remoteCommandQueue = _remoteCommandQueue
+            .then(
+              (_) => mounted ? _handleRemoteCommand(msg) : Future<void>.value(),
+            )
+            .catchError((Object e) {
+              debugPrint('[PhoneACameraScreen] Queued command error: $e');
+            });
       });
 
       // Zwrotna synchronizacja telemetrii i statusu Phone A -> Phone B
+      _lastPhoneAStreamingState = streamer.streamingState;
       _statusSyncListener = () {
         if (!mounted) return;
+        final currentStreamState = streamer.streamingState;
+        if (_lastPhoneAStreamingState != currentStreamState) {
+          _lastPhoneAStreamingState = currentStreamState;
+          if (!_isTransitioningNativeStream &&
+              (currentStreamState == StreamingState.failed ||
+                  currentStreamState == StreamingState.stopped ||
+                  currentStreamState == StreamingState.idle) &&
+              !NativeStreamBurnerBridge().isStreaming &&
+              !NativeStreamBurnerBridge().isRecording &&
+              !p2p.isSinglePhoneMode) {
+            unawaited(_restoreCameraAfterStreamStop());
+          }
+        }
         _emitPhoneAStatusSync();
       };
       camera.addListener(_statusSyncListener!);
@@ -116,6 +156,7 @@ class _PhoneACameraScreenState extends State<PhoneACameraScreen> {
       // Reaktywny nasłuch na wypadek późniejszego nawiązania połączenia przez P2P
       _p2pListener = () {
         if (!mounted) return;
+        if (_isTransitioningNativeStream) return;
         final currentP2p = context.read<P2PConnectionProvider>();
         final currentCamera = context.read<CameraProvider>();
         final currentStreamer = context.read<StreamerProvider>();
@@ -137,11 +178,16 @@ class _PhoneACameraScreenState extends State<PhoneACameraScreen> {
       _emitPhoneAStatusSync(force: true);
 
       // Pętla podglądu P2P podczas aktywnego natywnego streamingu/nagrywania RootEncoder
+      // (co 500 ms i w małej rozdzielczości 480px, aby glReadPixels nie dławił wątku OpenGL enkodera)
       _nativeP2pPreviewTimer?.cancel();
-      _nativeP2pPreviewTimer = Timer.periodic(const Duration(milliseconds: 90), (_) async {
+      _nativeP2pPreviewTimer = Timer.periodic(const Duration(milliseconds: 500), (_) async {
         if (!mounted || _isCapturingNativeFrame) return;
         final bridge = NativeStreamBurnerBridge();
         if (!bridge.isStreaming && !bridge.isRecording) return;
+        final currentStreamer = context.read<StreamerProvider>();
+        if (currentStreamer.streamingState == StreamingState.connecting) {
+          return;
+        }
         final currentP2p = context.read<P2PConnectionProvider>();
         if (currentP2p.isSinglePhoneMode ||
             currentP2p.connectionState != CameraConnectionState.connected) {
@@ -149,7 +195,7 @@ class _PhoneACameraScreenState extends State<PhoneACameraScreen> {
         }
         _isCapturingNativeFrame = true;
         try {
-          final jpeg = await bridge.capturePreviewJpeg(quality: 55, maxWidth: 854);
+          final jpeg = await bridge.capturePreviewJpeg(quality: 40, maxWidth: 480);
           if (jpeg != null && jpeg.isNotEmpty && mounted) {
             currentP2p.broadcastVideoFrame(jpeg);
           }
@@ -161,9 +207,56 @@ class _PhoneACameraScreenState extends State<PhoneACameraScreen> {
     });
   }
 
+  Future<void> _refreshBatteryOptimizationStatus() async {
+    if (Platform.environment.containsKey('FLUTTER_TEST')) return;
+    final ignored = await PowerGuardService.isIgnoringBatteryOptimizations();
+    if (mounted && ignored != _isBatteryOptIgnored) {
+      setState(() {
+        _isBatteryOptIgnored = ignored;
+      });
+    }
+    if (mounted) {
+      unawaited(context.read<CameraProvider>().refreshDeviceHealth());
+    }
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (!mounted) return;
+    if (state == AppLifecycleState.resumed) {
+      WakelockService.enable();
+      unawaited(_refreshBatteryOptimizationStatus());
+      final camera = context.read<CameraProvider>();
+      if (camera.isTripodLocked) {
+        unawaited(PowerGuardService.setScreenDimmed(true));
+      }
+    } else if (state == AppLifecycleState.paused ||
+        state == AppLifecycleState.inactive) {
+      final bridge = NativeStreamBurnerBridge();
+      final p2p = context.read<P2PConnectionProvider>();
+      if (bridge.isStreaming ||
+          bridge.isRecording ||
+          p2p.connectionState == CameraConnectionState.connected) {
+        unawaited(
+          PowerGuardService.startBroadcastGuard(
+            withCameraMic: true,
+            title: 'VolleyLive — Transmisja aktywna w tle',
+            subtitle: 'Utrzymywanie kamery, mikrofonu i łączności P2P',
+          ),
+        );
+      }
+    }
+  }
+
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     WakelockService.disable();
+    unawaited(PowerGuardService.setScreenDimmed(false));
+    if (!NativeStreamBurnerBridge().isStreaming &&
+        !NativeStreamBurnerBridge().isRecording) {
+      unawaited(PowerGuardService.stopBroadcastGuard());
+    }
     _focusIndicatorTimer?.cancel();
     _nativeP2pPreviewTimer?.cancel();
     _remoteCommandSub?.cancel();
@@ -183,10 +276,41 @@ class _PhoneACameraScreenState extends State<PhoneACameraScreen> {
     super.dispose();
   }
 
+  Future<void> _restoreCameraAfterStreamStop() async {
+    if (!mounted || _isRestoringCamera || _isTransitioningNativeStream) return;
+    _isRestoringCamera = true;
+    try {
+      final camera = context.read<CameraProvider>();
+      final p2p = context.read<P2PConnectionProvider>();
+      final streamer = context.read<StreamerProvider>();
+      if (p2p.isSinglePhoneMode) return;
+      if (NativeStreamBurnerBridge().isStreaming ||
+          NativeStreamBurnerBridge().isRecording ||
+          streamer.streamingState == StreamingState.live ||
+          streamer.streamingState == StreamingState.connecting ||
+          streamer.streamingState == StreamingState.reconnecting) {
+        return;
+      }
+      if (!camera.isCameraInitialized && !camera.isSimulationMode) {
+        await camera.initializeCamera();
+      }
+      if (!mounted) return;
+      if (!camera.isLiveTransmitting) {
+        await camera.startLiveTransmission(p2pProvider: p2p);
+      }
+      _emitPhoneAStatusSync(force: true);
+    } catch (e) {
+      debugPrint('[PhoneACameraScreen] _restoreCameraAfterStreamStop error: $e');
+    } finally {
+      _isRestoringCamera = false;
+    }
+  }
+
   void _emitPhoneAStatusSync({bool force = false, String? overrideError}) {
     if (!mounted) return;
     final p2p = context.read<P2PConnectionProvider>();
     if (p2p.isSinglePhoneMode || p2p.connectionState != CameraConnectionState.connected) {
+      _lastStatusSyncSignature = null;
       return;
     }
     final camera = context.read<CameraProvider>();
@@ -206,8 +330,16 @@ class _PhoneACameraScreenState extends State<PhoneACameraScreen> {
             : (camera.recordingState == RecordingState.failed
                 ? camera.recordingErrorMessage
                 : null));
+    final hasStreamKey =
+        streamer.config.streamKey.trim().isNotEmpty ||
+        streamer.config.credentialReference.isNotEmpty;
 
-    final sig = '$isRecording:$isStreaming:$recSec:$bitrateKbps:$fps:${streamer.isOverlayVisible}:${errorMsg ?? ""}';
+    final sig =
+        '$isRecording:$isStreaming:${streamer.streamingState.name}:$recSec:$bitrateKbps:$fps:'
+        '${streamer.isOverlayVisible}:${streamer.config.serverUrl}:${streamer.config.preset.id}:'
+        '${streamer.config.width}x${streamer.config.height}:${streamer.config.isAudioMuted}:'
+        '${streamer.config.isLocalProgramRecordingEnabled}:$hasStreamKey:${streamer.maskedStreamKey}:'
+        '${errorMsg ?? ""}';
     if (!force && _lastStatusSyncSignature == sig) return;
     _lastStatusSyncSignature = sig;
 
@@ -222,6 +354,17 @@ class _PhoneACameraScreenState extends State<PhoneACameraScreen> {
           isOverlayVisible: streamer.isOverlayVisible,
           errorMessage: errorMsg,
           batteryLevel: camera.batteryLevel,
+          streamingState: streamer.streamingState.name,
+          serverUrl: streamer.config.serverUrl,
+          presetId: streamer.config.preset.id,
+          streamWidth: streamer.config.width,
+          streamHeight: streamer.config.height,
+          isAudioMuted: streamer.config.isAudioMuted,
+          isLocalProgramRecordingEnabled:
+              streamer.config.isLocalProgramRecordingEnabled,
+          hasStreamKey: hasStreamKey,
+          maskedStreamKey: streamer.maskedStreamKey,
+          streamKey: streamer.config.streamKey,
         ),
       ),
     );
@@ -272,6 +415,10 @@ class _PhoneACameraScreenState extends State<PhoneACameraScreen> {
             );
             await camera.setLens(lens);
           }
+          final isAudioMuted = message.payload['isAudioMuted'] as bool?;
+          if (isAudioMuted != null) {
+            streamer.toggleAudioMuted(isAudioMuted);
+          }
           _emitPhoneAStatusSync(force: true);
           break;
 
@@ -318,7 +465,18 @@ class _PhoneACameraScreenState extends State<PhoneACameraScreen> {
           break;
 
         case P2PMessageType.updateStreamConfig:
-          final remoteStreamCfg = StreamConfig.fromMap(message.payload);
+          var remoteStreamCfg = StreamConfig.fromMap(message.payload);
+          if (remoteStreamCfg.streamKey.trim().isEmpty) {
+            final existingKey =
+                await streamer.config.resolveEffectiveStreamKey();
+            if (existingKey.isNotEmpty ||
+                streamer.config.credentialReference.isNotEmpty) {
+              remoteStreamCfg = remoteStreamCfg.copyWith(
+                streamKey: existingKey,
+                credentialReference: streamer.config.credentialReference,
+              );
+            }
+          }
           streamer.updateStreamConfig(remoteStreamCfg);
           if (remoteStreamCfg.streamKey.trim().isNotEmpty) {
             await streamer.saveStreamKey(remoteStreamCfg.streamKey.trim());
@@ -329,9 +487,20 @@ class _PhoneACameraScreenState extends State<PhoneACameraScreen> {
         case P2PMessageType.commandStream:
           final action = (message.payload['action'] as String? ?? 'toggle').toLowerCase();
           if (message.payload['config'] is Map) {
-            final cfg = StreamConfig.fromMap(
+            var cfg = StreamConfig.fromMap(
               Map<String, dynamic>.from(message.payload['config'] as Map),
             );
+            if (cfg.streamKey.trim().isEmpty) {
+              final existingKey =
+                  await streamer.config.resolveEffectiveStreamKey();
+              if (existingKey.isNotEmpty ||
+                  streamer.config.credentialReference.isNotEmpty) {
+                cfg = cfg.copyWith(
+                  streamKey: existingKey,
+                  credentialReference: streamer.config.credentialReference,
+                );
+              }
+            }
             streamer.updateStreamConfig(cfg);
             if (cfg.streamKey.trim().isNotEmpty) {
               await streamer.saveStreamKey(cfg.streamKey.trim());
@@ -344,34 +513,48 @@ class _PhoneACameraScreenState extends State<PhoneACameraScreen> {
               streamer.streamingState == StreamingState.reconnecting ||
               NativeStreamBurnerBridge().isStreaming;
 
+          if (!mounted) return;
+          final isCameraPortrait =
+              MediaQuery.orientationOf(context) == Orientation.portrait;
+
           if ((action == 'start' && !isLive) || (action == 'toggle' && !isLive)) {
-            await streamer.ensurePreviewTextureId();
-            await streamer.updateStreamOrientation(isPortrait: false);
-            if (camera.isCameraInitialized) {
-              await camera.releaseCameraForExternalStreamer();
+            _isTransitioningNativeStream = true;
+            try {
+              await streamer.ensurePreviewTextureId();
+              await streamer.updateStreamOrientation(isPortrait: isCameraPortrait);
+              if (camera.isCameraInitialized) {
+                await camera.releaseCameraForExternalStreamer();
+              }
+              final started = await streamer.toggleLiveStream(
+                matchSession: match.session,
+                isPortrait: isCameraPortrait,
+              );
+              if (!started) {
+                if (!camera.isCameraInitialized && !camera.isSimulationMode) {
+                  await camera.initializeCamera();
+                }
+                if (!camera.isLiveTransmitting) {
+                  await camera.startLiveTransmission(p2pProvider: p2p);
+                }
+              }
+            } finally {
+              _isTransitioningNativeStream = false;
             }
-            final started = await streamer.toggleLiveStream(
-              matchSession: match.session,
-              isPortrait: false,
-            );
-            if (!started) {
+          } else if ((action == 'stop' && isLive) || (action == 'toggle' && isLive)) {
+            _isTransitioningNativeStream = true;
+            try {
+              await streamer.toggleLiveStream(
+                matchSession: match.session,
+                isPortrait: isCameraPortrait,
+              );
               if (!camera.isCameraInitialized && !camera.isSimulationMode) {
                 await camera.initializeCamera();
               }
               if (!camera.isLiveTransmitting) {
                 await camera.startLiveTransmission(p2pProvider: p2p);
               }
-            }
-          } else if ((action == 'stop' && isLive) || (action == 'toggle' && isLive)) {
-            await streamer.toggleLiveStream(
-              matchSession: match.session,
-              isPortrait: false,
-            );
-            if (!camera.isCameraInitialized && !camera.isSimulationMode) {
-              await camera.initializeCamera();
-            }
-            if (!camera.isLiveTransmitting) {
-              await camera.startLiveTransmission(p2pProvider: p2p);
+            } finally {
+              _isTransitioningNativeStream = false;
             }
           }
           _emitPhoneAStatusSync(force: true);
@@ -468,43 +651,48 @@ class _PhoneACameraScreenState extends State<PhoneACameraScreen> {
         streamer.streamingState == StreamingState.reconnecting;
 
     if (p2p.isSinglePhoneMode || isLive) {
-      if (isLive) {
-        await streamer.toggleLiveStream(
+      _isTransitioningNativeStream = true;
+      try {
+        if (isLive) {
+          await streamer.toggleLiveStream(
+            matchSession: match.session,
+            isPortrait: isPortrait,
+          );
+          if (!camera.isCameraInitialized && !camera.isSimulationMode) {
+            await camera.initializeCamera();
+          }
+          if (!p2p.isSinglePhoneMode && !camera.isLiveTransmitting) {
+            await camera.startLiveTransmission(p2pProvider: p2p);
+          }
+          return;
+        }
+        final streamKey = await streamer.config.resolveEffectiveStreamKey();
+        if (streamer.config.serverUrl.trim().isEmpty ||
+            (streamer.config.requiresStreamKey && streamKey.isEmpty)) {
+          if (!context.mounted) return;
+          showModalBottomSheet(
+            context: context,
+            backgroundColor: Colors.transparent,
+            isScrollControlled: true,
+            useRootNavigator: true,
+            builder: (_) => const StreamSettingsModal(),
+          );
+          return;
+        }
+        await streamer.ensurePreviewTextureId();
+        await streamer.updateStreamOrientation(isPortrait: isPortrait);
+        if (camera.isCameraInitialized) {
+          await camera.releaseCameraForExternalStreamer();
+        }
+        final started = await streamer.toggleLiveStream(
           matchSession: match.session,
           isPortrait: isPortrait,
         );
-        if (!camera.isCameraInitialized && !camera.isSimulationMode) {
+        if (!started && !camera.isCameraInitialized && !camera.isSimulationMode) {
           await camera.initializeCamera();
         }
-        if (!p2p.isSinglePhoneMode && !camera.isLiveTransmitting) {
-          await camera.startLiveTransmission(p2pProvider: p2p);
-        }
-        return;
-      }
-      final streamKey = await streamer.config.resolveEffectiveStreamKey();
-      if (streamer.config.serverUrl.trim().isEmpty ||
-          (streamer.config.requiresStreamKey && streamKey.isEmpty)) {
-        if (!context.mounted) return;
-        showModalBottomSheet(
-          context: context,
-          backgroundColor: Colors.transparent,
-          isScrollControlled: true,
-          useRootNavigator: true,
-          builder: (_) => const StreamSettingsModal(),
-        );
-        return;
-      }
-      await streamer.ensurePreviewTextureId();
-      await streamer.updateStreamOrientation(isPortrait: isPortrait);
-      if (camera.isCameraInitialized) {
-        await camera.releaseCameraForExternalStreamer();
-      }
-      final started = await streamer.toggleLiveStream(
-        matchSession: match.session,
-        isPortrait: isPortrait,
-      );
-      if (!started && !camera.isCameraInitialized && !camera.isSimulationMode) {
-        await camera.initializeCamera();
+      } finally {
+        _isTransitioningNativeStream = false;
       }
       return;
     }
@@ -935,9 +1123,15 @@ class _PhoneACameraScreenState extends State<PhoneACameraScreen> {
               // =============================================================
               // WARSTWA 1: TABLICA WYNIKOWA OVERLAY NA ŻYWO (Z DYNAMICZNYM TOP OFFSETEM)
               // =============================================================
-              // Dokładnie dopasowana do aktywnego płótna wideo (16:9 lub 9:16),
-              // przesunięta poniżej Top Bara (topOffset), by nigdy nie nachodziła na menu.
-              if (camera.settings.isHudVisible && streamer.isOverlayVisible)
+              // Gdy aktywna jest natywna tekstura RootEncoder, tablica jest już wypalona
+              // w obrazie OpenGL — nie nakładamy drugiego widżetu Fluttera na podgląd.
+              if (camera.settings.isHudVisible &&
+                  streamer.isOverlayVisible &&
+                  !((streamer.streamingState == StreamingState.live ||
+                          streamer.streamingState == StreamingState.connecting ||
+                          streamer.streamingState == StreamingState.reconnecting ||
+                          NativeStreamBurnerBridge().isRecording) &&
+                      streamer.previewTextureId != null))
                 Positioned.fill(
                   child: IgnorePointer(
                     child: ScoreboardOverlay(
@@ -955,7 +1149,8 @@ class _PhoneACameraScreenState extends State<PhoneACameraScreen> {
                       activeSpecialEvent: match.activeSpecialEvent,
                       matchDuration: match.matchDuration,
                       useThreeLetterAcronyms: streamer.useThreeLetterAcronyms,
-                      topOffset: isLandscape ? 54.0 : 88.0,
+                      topOffset: MediaQuery.paddingOf(context).top +
+                          (isLandscape ? 44.0 : 56.0),
                     ),
                   ),
                 ),
@@ -1031,6 +1226,56 @@ class _PhoneACameraScreenState extends State<PhoneACameraScreen> {
               // =============================================================
               // WARSTWA 4: BANERY ALARMOWE I INFORMACYJNE (NAJWYŻSZY PRIORYTET WIDOCZNOŚCI)
               // =============================================================
+              if (streamer.isAudioMuted)
+                Positioned(
+                  top: isLandscape ? 48 : 88,
+                  left: 16,
+                  child: SafeArea(
+                    bottom: false,
+                    child: InkWell(
+                      onTap: () {
+                        HapticFeedback.heavyImpact();
+                        streamer.toggleAudioMuted(false);
+                        _emitPhoneAStatusSync(force: true);
+                      },
+                      borderRadius: BorderRadius.circular(16),
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 5,
+                        ),
+                        decoration: BoxDecoration(
+                          color: AppTheme.redLive.withValues(alpha: 0.9),
+                          borderRadius: BorderRadius.circular(16),
+                          border: Border.all(
+                            color: Colors.white.withValues(alpha: 0.75),
+                          ),
+                        ),
+                        child: const Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(
+                              Icons.mic_off_rounded,
+                              color: Colors.white,
+                              size: 14,
+                            ),
+                            SizedBox(width: 5),
+                            Text(
+                              'MIKROFON WYCISZONY',
+                              style: TextStyle(
+                                color: Colors.white,
+                                fontSize: 10,
+                                fontWeight: FontWeight.w900,
+                                letterSpacing: 0.3,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+
               if (camera.connectionState == CameraConnectionState.reconnecting)
                 Positioned(
                   top: isLandscape ? 52 : 88,
@@ -1092,41 +1337,153 @@ class _PhoneACameraScreenState extends State<PhoneACameraScreen> {
                   ),
                 ),
 
-              // 8. TRYB STATYWU (OCHRONA PRZED DOTKNIĘCIEM / WYGASZANIE EKRANU)
+              if (!_isBatteryOptIgnored && !_dismissedBatteryBanner && !p2p.isSinglePhoneMode)
+                Positioned(
+                  top: isLandscape ? 52 : 88,
+                  left: 16,
+                  right: 16,
+                  child: SafeArea(
+                    bottom: false,
+                    left: true,
+                    right: true,
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFF1F160A),
+                        borderRadius: BorderRadius.circular(10),
+                        border: Border.all(color: AppTheme.amberAccent, width: 1.3),
+                        boxShadow: const [BoxShadow(color: Colors.black54, blurRadius: 8)],
+                      ),
+                      child: Row(
+                        children: [
+                          const Icon(Icons.battery_alert, color: AppTheme.amberAccent, size: 18),
+                          const SizedBox(width: 8),
+                          const Expanded(
+                            child: Text(
+                              'Optymalizacja baterii może przerwać 2,5h transmisję. Ustaw „Bez ograniczeń”.',
+                              style: TextStyle(color: Colors.white, fontSize: 10.5, fontWeight: FontWeight.w600),
+                            ),
+                          ),
+                          const SizedBox(width: 6),
+                          ElevatedButton(
+                            onPressed: () => unawaited(PowerGuardService.openBatteryOptimizationSettings()),
+                            style: ElevatedButton.styleFrom(
+                              backgroundColor: AppTheme.amberAccent,
+                              foregroundColor: Colors.black,
+                              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                              minimumSize: const Size(0, 30),
+                            ),
+                            child: const Text('USTAWIENIA', style: TextStyle(fontSize: 9.5, fontWeight: FontWeight.w900)),
+                          ),
+                          const SizedBox(width: 4),
+                          InkWell(
+                            onTap: () => setState(() => _dismissedBatteryBanner = true),
+                            child: const Padding(
+                              padding: EdgeInsets.all(4),
+                              child: Icon(Icons.close, color: Colors.white54, size: 16),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+
+              if (camera.isThermalWarning || camera.isLowBatteryWarning)
+                Positioned(
+                  bottom: isLandscape ? 68 : 138,
+                  left: 16,
+                  right: 84,
+                  child: SafeArea(
+                    top: false,
+                    bottom: false,
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                      decoration: BoxDecoration(
+                        color: AppTheme.redLive.withValues(alpha: 0.9),
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                      child: Row(
+                        children: [
+                          Icon(
+                            camera.isThermalWarning ? Icons.thermostat : Icons.battery_1_bar,
+                            color: Colors.white,
+                            size: 16,
+                          ),
+                          const SizedBox(width: 6),
+                          Expanded(
+                            child: Text(
+                              camera.isThermalWarning
+                                  ? 'Wysoka temperatura urządzenia (${camera.thermalState}). Włącz tryb STATYW lub zdejmij etui.'
+                                  : 'Niski poziom baterii (${camera.batteryLevel}%). Podłącz powerbank do 2,5h transmisji.',
+                              style: const TextStyle(color: Colors.white, fontSize: 10.5, fontWeight: FontWeight.bold),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+
+              // 8. TRYB STATYWU (OCHRONA PRZED DOTKNIĘCIEM + WYGASZENIE EKRANU OLED)
               if (camera.isTripodLocked)
                 Positioned.fill(
                   child: GestureDetector(
                     onLongPress: () => camera.toggleTripodLock(),
                     child: Container(
-                      color: Colors.black.withValues(alpha: 0.92),
+                      color: Colors.black,
                       child: Center(
                         child: Column(
                           mainAxisSize: MainAxisSize.min,
                           children: [
-                            const Icon(Icons.lock, color: AppTheme.cyanAccent, size: 64),
-                            const SizedBox(height: 16),
-                            const Text(
-                              'TRYB STATYWU AKTYWNY\n(„USTAW I ZOSTAW”)',
+                            Icon(
+                              Icons.lock_outline,
+                              color: AppTheme.cyanAccent.withValues(alpha: 0.65),
+                              size: 52,
+                            ),
+                            const SizedBox(height: 14),
+                            Text(
+                              'TRYB STATYWU AKTYWNY (OLED DIM)\n„USTAW I ZOSTAW”',
                               textAlign: TextAlign.center,
-                              style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: Colors.white),
+                              style: TextStyle(
+                                fontSize: 16,
+                                fontWeight: FontWeight.bold,
+                                color: Colors.white.withValues(alpha: 0.72),
+                              ),
                             ),
                             const SizedBox(height: 10),
                             Text(
-                              camera.recordingState == RecordingState.recording
-                                  ? 'Master REC trwa: ${_formatDuration(camera.masterRecDuration)}'
-                                  : 'Kamera gotowa do meczu',
-                              style: const TextStyle(fontSize: 13, color: AppTheme.greenLive),
+                              streamer.streamingState == StreamingState.live
+                                  ? 'LIVE aktywne • P2P: ${camera.connectionState == CameraConnectionState.connected ? "ONLINE" : "OFFLINE"}'
+                                  : (camera.recordingState == RecordingState.recording
+                                      ? 'Master REC trwa: ${_formatDuration(camera.masterRecDuration)}'
+                                      : 'Kamera gotowa do meczu'),
+                              style: TextStyle(
+                                fontSize: 12.5,
+                                color: AppTheme.greenLive.withValues(alpha: 0.8),
+                              ),
                             ),
-                            const SizedBox(height: 24),
+                            const SizedBox(height: 6),
+                            Text(
+                              'Bateria: ${camera.batteryLevel}%${camera.isCharging ? " (ładuje)" : ""} • Temp: ${camera.thermalState}',
+                              style: TextStyle(
+                                fontSize: 11.5,
+                                color: (camera.isThermalWarning || camera.isLowBatteryWarning)
+                                    ? AppTheme.amberAccent
+                                    : Colors.white38,
+                              ),
+                            ),
+                            const SizedBox(height: 22),
                             Container(
                               padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
                               decoration: BoxDecoration(
-                                color: AppTheme.surfaceCard,
+                                color: const Color(0xFF10141C),
                                 borderRadius: BorderRadius.circular(20),
+                                border: Border.all(color: Colors.white12),
                               ),
                               child: const Text(
-                                'Przytrzymaj dłużej ekran, aby odblokować',
-                                style: TextStyle(fontSize: 11, color: AppTheme.textSecondary),
+                                'Przytrzymaj dłużej ekran, aby odblokować i rozjaśnić',
+                                style: TextStyle(fontSize: 11, color: Colors.white54),
                               ),
                             ),
                           ],
@@ -1172,8 +1529,9 @@ class _PhoneACameraScreenState extends State<PhoneACameraScreen> {
     final int? nativePreviewTexId = streamer.previewTextureId;
 
     if (isNativeActive && nativePreviewTexId != null) {
-      final double targetWidth = isLandscape ? 1920.0 : 1080.0;
-      final double targetHeight = isLandscape ? 1080.0 : 1920.0;
+      final bool streamIsPortrait = streamer.isPortraitStream;
+      final double targetWidth = streamIsPortrait ? 1080.0 : 1920.0;
+      final double targetHeight = streamIsPortrait ? 1920.0 : 1080.0;
       return Container(
         color: Colors.black,
         alignment: Alignment.center,
@@ -1603,7 +1961,13 @@ class _PhoneACameraScreenState extends State<PhoneACameraScreen> {
                   Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      const Icon(Icons.battery_charging_full, color: AppTheme.greenLive, size: 15),
+                      Icon(
+                        camera.isCharging
+                            ? Icons.battery_charging_full
+                            : (camera.isLowBatteryWarning ? Icons.battery_alert : Icons.battery_std),
+                        color: camera.isLowBatteryWarning ? AppTheme.redLive : AppTheme.greenLive,
+                        size: 15,
+                      ),
                       const SizedBox(width: 2),
                       Text(
                         '${camera.batteryLevel}%',
@@ -1906,7 +2270,13 @@ class _PhoneACameraScreenState extends State<PhoneACameraScreen> {
                 const SizedBox(width: 8),
                 Row(
                   children: [
-                    const Icon(Icons.battery_charging_full, color: AppTheme.greenLive, size: 16),
+                    Icon(
+                      camera.isCharging
+                          ? Icons.battery_charging_full
+                          : (camera.isLowBatteryWarning ? Icons.battery_alert : Icons.battery_std),
+                      color: camera.isLowBatteryWarning ? AppTheme.redLive : AppTheme.greenLive,
+                      size: 16,
+                    ),
                     const SizedBox(width: 2),
                     Text(
                       '${camera.batteryLevel}%',
@@ -1945,10 +2315,12 @@ class _PhoneACameraScreenState extends State<PhoneACameraScreen> {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            // RZĄD 1: HERO ACTION - GŁÓWNY PRZYCISK NAGRYWANIA + VU METER + STATYW
+            // RZĄD 1: HERO ACTION - GŁÓWNY PRZYCISK NAGRYWANIA + VU METER + MIC MUTE + STATYW
             Row(
               children: [
-                _buildVuMeter(camera.audioLevel),
+                _buildVuMeter(camera.audioLevel, isMuted: streamer.isAudioMuted),
+                const SizedBox(width: 6),
+                _buildMicMuteButton(streamer, height: 48),
                 const SizedBox(width: 8),
 
                 // GŁÓWNY PRZYCISK 1: "TRANSMISJA LIVE" (BEZ NAGRYWANIA)
@@ -2048,28 +2420,33 @@ class _PhoneACameraScreenState extends State<PhoneACameraScreen> {
                 ),
                 const SizedBox(width: 6),
 
-                // PRZYCISK STATYWU
-                InkWell(
-                  onTap: () => camera.toggleTripodLock(),
-                  borderRadius: BorderRadius.circular(16),
-                  child: Container(
-                    height: 48,
-                    padding: const EdgeInsets.symmetric(horizontal: 8),
-                    decoration: BoxDecoration(
-                      color: AppTheme.surfaceCard,
-                      borderRadius: BorderRadius.circular(16),
-                      border: Border.all(color: AppTheme.cyanAccent.withValues(alpha: 0.3)),
-                    ),
-                    child: const Column(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: [
-                        Icon(Icons.screen_lock_portrait, size: 16, color: AppTheme.cyanAccent),
-                        SizedBox(height: 2),
-                        Text(
-                          'STATYW',
-                          style: TextStyle(fontSize: 8, fontWeight: FontWeight.bold, color: AppTheme.cyanAccent),
+                // PRZYCISK STATYWU (BLOKADA DOTYKU + PRZYCIEMNIENIE EKRANU)
+                Tooltip(
+                  message: 'Tryb statywu: blokuje dotyk i przyciemnia ekran podczas 2,5h transmisji',
+                  child: InkWell(
+                    onTap: () => camera.toggleTripodLock(),
+                    borderRadius: BorderRadius.circular(16),
+                    child: Container(
+                      height: 48,
+                      padding: const EdgeInsets.symmetric(horizontal: 10),
+                      decoration: BoxDecoration(
+                        color: camera.isTripodLocked ? AppTheme.cyanAccent.withValues(alpha: 0.2) : AppTheme.surfaceCard,
+                        borderRadius: BorderRadius.circular(16),
+                        border: Border.all(
+                          color: AppTheme.cyanAccent.withValues(alpha: camera.isTripodLocked ? 0.9 : 0.4),
                         ),
-                      ],
+                      ),
+                      child: const Column(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          Icon(Icons.brightness_2, size: 16, color: AppTheme.cyanAccent),
+                          SizedBox(height: 2),
+                          Text(
+                            'STATYW',
+                            style: TextStyle(fontSize: 8, fontWeight: FontWeight.bold, color: AppTheme.cyanAccent),
+                          ),
+                        ],
+                      ),
                     ),
                   ),
                 ),
@@ -2142,7 +2519,9 @@ class _PhoneACameraScreenState extends State<PhoneACameraScreen> {
       ),
       child: Row(
         children: [
-          _buildVuMeter(camera.audioLevel),
+          _buildVuMeter(camera.audioLevel, isMuted: streamer.isAudioMuted, height: 44),
+          const SizedBox(width: 6),
+          _buildMicMuteButton(streamer, height: 44),
           const SizedBox(width: 10),
           _buildLensSwitcher(context, camera),
           const SizedBox(width: 12),
@@ -2288,16 +2667,19 @@ class _PhoneACameraScreenState extends State<PhoneACameraScreen> {
           ),
           const SizedBox(width: 8),
 
-          // PRZYCISK TRYBU STATYWU
-          ElevatedButton.icon(
-            onPressed: () => camera.toggleTripodLock(),
-            icon: const Icon(Icons.screen_lock_portrait, size: 14),
-            label: const Text('STATYW', style: TextStyle(fontSize: 10, fontWeight: FontWeight.bold)),
-            style: ElevatedButton.styleFrom(
-              backgroundColor: AppTheme.surfaceCard,
-              foregroundColor: AppTheme.cyanAccent,
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-              minimumSize: const Size(60, 36),
+          // PRZYCISK TRYBU STATYWU (BLOKADA DOTYKU + PRZYCIEMNIENIE EKRANU)
+          Tooltip(
+            message: 'Tryb statywu: blokuje dotyk i przyciemnia ekran podczas 2,5h transmisji',
+            child: ElevatedButton.icon(
+              onPressed: () => camera.toggleTripodLock(),
+              icon: const Icon(Icons.brightness_2, size: 14),
+              label: const Text('STATYW', style: TextStyle(fontSize: 10, fontWeight: FontWeight.bold)),
+              style: ElevatedButton.styleFrom(
+                backgroundColor: AppTheme.surfaceCard,
+                foregroundColor: AppTheme.cyanAccent,
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                minimumSize: const Size(60, 36),
+              ),
             ),
           ),
         ],
@@ -2480,25 +2862,102 @@ class _PhoneACameraScreenState extends State<PhoneACameraScreen> {
     );
   }
 
-  Widget _buildVuMeter(double level) {
+  Widget _buildMicMuteButton(
+    StreamerProvider streamer, {
+    double height = 48,
+  }) {
+    final isMuted = streamer.isAudioMuted;
+    return Semantics(
+      button: true,
+      toggled: isMuted,
+      label: isMuted
+          ? 'Mikrofon wyciszony, dotknij aby włączyć'
+          : 'Mikrofon aktywny, dotknij aby wyciszyć',
+      child: Tooltip(
+        message: isMuted
+            ? 'Mikrofon wyciszony — dotknij, aby przywrócić dźwięk'
+            : 'Wycisz mikrofon (np. muzyka na hali)',
+        child: InkWell(
+          onTap: () {
+            HapticFeedback.heavyImpact();
+            streamer.toggleAudioMuted(!isMuted);
+            _emitPhoneAStatusSync(force: true);
+          },
+          borderRadius: BorderRadius.circular(14),
+          child: Container(
+            height: height,
+            padding: const EdgeInsets.symmetric(horizontal: 10),
+            decoration: BoxDecoration(
+              color: isMuted
+                  ? AppTheme.redLive.withValues(alpha: 0.25)
+                  : AppTheme.surfaceCard,
+              borderRadius: BorderRadius.circular(14),
+              border: Border.all(
+                color: isMuted
+                    ? AppTheme.redLive
+                    : AppTheme.greenLive.withValues(alpha: 0.55),
+                width: isMuted ? 1.5 : 1.0,
+              ),
+            ),
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                Icon(
+                  isMuted ? Icons.mic_off_rounded : Icons.mic_rounded,
+                  size: 16,
+                  color: isMuted ? AppTheme.redLive : AppTheme.greenLive,
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  isMuted ? 'MUTE' : 'MIC',
+                  style: TextStyle(
+                    fontSize: 8.5,
+                    fontWeight: FontWeight.w900,
+                    color: isMuted ? AppTheme.redLive : AppTheme.greenLive,
+                    letterSpacing: 0.3,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildVuMeter(
+    double level, {
+    bool isMuted = false,
+    double height = 48,
+  }) {
     return Container(
       width: 12,
-      height: 48,
+      height: height,
       decoration: BoxDecoration(
         color: Colors.black,
         borderRadius: BorderRadius.circular(4),
+        border: Border.all(
+          color: isMuted ? AppTheme.redLive.withValues(alpha: 0.7) : Colors.white12,
+        ),
       ),
       alignment: Alignment.bottomCenter,
       child: FractionallySizedBox(
-        heightFactor: level.clamp(0.1, 1.0),
+        heightFactor: isMuted ? 0.08 : level.clamp(0.1, 1.0),
         child: Container(
           decoration: BoxDecoration(
             borderRadius: BorderRadius.circular(4),
-            gradient: const LinearGradient(
-              begin: Alignment.bottomCenter,
-              end: Alignment.topCenter,
-              colors: [AppTheme.greenLive, AppTheme.amberAccent, AppTheme.redLive],
-            ),
+            color: isMuted ? AppTheme.redLive.withValues(alpha: 0.75) : null,
+            gradient: isMuted
+                ? null
+                : const LinearGradient(
+                    begin: Alignment.bottomCenter,
+                    end: Alignment.topCenter,
+                    colors: [
+                      AppTheme.greenLive,
+                      AppTheme.amberAccent,
+                      AppTheme.redLive,
+                    ],
+                  ),
           ),
         ),
       ),

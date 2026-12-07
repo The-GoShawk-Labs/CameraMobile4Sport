@@ -324,8 +324,8 @@ class _CameraControlsOverlayState extends State<CameraControlsOverlay> {
         borderRadius: BorderRadius.circular(16),
         child: Container(
           width: widget.isLandscape ? 48 : 52,
-          height: widget.isLandscape ? 46 : 52,
-          padding: const EdgeInsets.symmetric(vertical: 2, horizontal: 2),
+          height: widget.isLandscape ? 48 : 54,
+          padding: const EdgeInsets.symmetric(vertical: 3, horizontal: 2),
           decoration: BoxDecoration(
             color: isActive ? activeColor.withValues(alpha: 0.25) : Colors.black.withValues(alpha: 0.65),
             borderRadius: BorderRadius.circular(14),
@@ -334,50 +334,60 @@ class _CameraControlsOverlayState extends State<CameraControlsOverlay> {
               width: 1.5,
             ),
           ),
-          child: Column(
-            mainAxisAlignment: MainAxisAlignment.center,
-            crossAxisAlignment: CrossAxisAlignment.center,
-            children: [
-              Icon(
-                icon,
-                color: isActive ? activeColor : Colors.white,
-                size: 18,
-              ),
-              const SizedBox(height: 1),
-              if (isTwoLines) ...[
-                Text(
-                  parts[0],
-                  textAlign: TextAlign.center,
-                  style: TextStyle(
-                    fontSize: 9,
-                    fontWeight: FontWeight.bold,
-                    height: 1.0,
-                    color: isActive ? activeColor : Colors.white,
-                  ),
+          child: FittedBox(
+            fit: BoxFit.scaleDown,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              mainAxisAlignment: MainAxisAlignment.center,
+              crossAxisAlignment: CrossAxisAlignment.center,
+              children: [
+                Icon(
+                  icon,
+                  color: isActive ? activeColor : Colors.white,
+                  size: widget.isLandscape ? 16 : 18,
                 ),
-                Text(
-                  parts[1],
-                  textAlign: TextAlign.center,
-                  style: TextStyle(
-                    fontSize: 8,
-                    fontWeight: FontWeight.w700,
-                    height: 1.0,
-                    color: isActive ? activeColor : Colors.white70,
+                const SizedBox(height: 1),
+                if (isTwoLines) ...[
+                  Text(
+                    parts[0],
+                    maxLines: 1,
+                    softWrap: false,
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      fontSize: 9,
+                      fontWeight: FontWeight.bold,
+                      height: 1.0,
+                      color: isActive ? activeColor : Colors.white,
+                    ),
                   ),
-                ),
-              ] else ...[
-                Text(
-                  badge,
-                  textAlign: TextAlign.center,
-                  style: TextStyle(
-                    fontSize: 9,
-                    fontWeight: FontWeight.bold,
-                    height: 1.0,
-                    color: isActive ? activeColor : Colors.white70,
+                  Text(
+                    parts[1],
+                    maxLines: 1,
+                    softWrap: false,
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      fontSize: 8,
+                      fontWeight: FontWeight.w700,
+                      height: 1.0,
+                      color: isActive ? activeColor : Colors.white70,
+                    ),
                   ),
-                ),
+                ] else ...[
+                  Text(
+                    badge,
+                    maxLines: 1,
+                    softWrap: false,
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      fontSize: 9,
+                      fontWeight: FontWeight.bold,
+                      height: 1.0,
+                      color: isActive ? activeColor : Colors.white70,
+                    ),
+                  ),
+                ],
               ],
-            ],
+            ),
           ),
         ),
       ),

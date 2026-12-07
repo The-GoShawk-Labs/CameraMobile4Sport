@@ -331,6 +331,45 @@ void main() {
       },
     );
 
+    testWidgets(
+      'Stream key field obscures text by default and toggles visibility on eye icon tap',
+      (tester) async {
+        await tester.pumpWidget(
+          MaterialApp(
+            home: ChangeNotifierProvider(
+              create: (_) => StreamerProvider(),
+              child: const Scaffold(body: StreamSettingsModal()),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        final keyFieldFinder = find.byWidgetPredicate(
+          (w) =>
+              w is TextField &&
+              (w.decoration?.labelText?.contains('Klucz Transmisji') ?? false),
+        );
+        expect(keyFieldFinder, findsOneWidget);
+        expect(tester.widget<TextField>(keyFieldFinder).obscureText, isTrue);
+
+        await tester.enterText(keyFieldFinder, 'abcd-1234-efgh-5678');
+        await tester.pump();
+
+        final showBtn = find.byIcon(Icons.visibility_outlined);
+        expect(showBtn, findsOneWidget);
+        await tester.tap(showBtn);
+        await tester.pump();
+
+        expect(tester.widget<TextField>(keyFieldFinder).obscureText, isFalse);
+        expect(find.byIcon(Icons.visibility_off_outlined), findsOneWidget);
+
+        await tester.tap(find.byIcon(Icons.visibility_off_outlined));
+        await tester.pump();
+
+        expect(tester.widget<TextField>(keyFieldFinder).obscureText, isTrue);
+      },
+    );
+
     test('VideoOverlayBurnerService formats RTMP endpoints correctly', () {
       // 1. With stream key
       final ep1 = VideoOverlayBurnerService.buildRtmpEndpoint(

@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:volleylive/core/security/secure_storage_service.dart';
+import 'package:volleylive/data/models/p2p_message.dart';
 import 'package:volleylive/domain/models/connection_state.dart';
 import 'package:volleylive/domain/models/match_session.dart';
 import 'package:volleylive/domain/models/recording_result.dart';
@@ -332,9 +333,40 @@ class StreamerProvider extends ChangeNotifier {
     notifyListeners();
   }
 
+  void syncFromPhoneAStatus(PhoneAStatusSyncPayload status) {
+    bool changed = false;
+    final hasLocalKey =
+        _config.streamKey.trim().isNotEmpty ||
+        _config.credentialReference.isNotEmpty;
+    if (!hasLocalKey && status.hasStreamKey) {
+      final incomingKey = status.streamKey?.trim() ?? '';
+      if (incomingKey.isNotEmpty && _config.streamKey != incomingKey) {
+        _config = _config.copyWith(streamKey: incomingKey);
+        changed = true;
+      }
+      final incomingMasked = status.maskedStreamKey?.trim() ?? '';
+      if (incomingMasked.isNotEmpty && _maskedStreamKey != incomingMasked) {
+        _maskedStreamKey = incomingMasked;
+        changed = true;
+      } else if (_maskedStreamKey == 'Brak klucza') {
+        _maskedStreamKey = 'Zapisany na Phone A';
+        changed = true;
+      }
+    }
+    if (status.isAudioMuted != null &&
+        status.isAudioMuted != _config.isAudioMuted) {
+      _config = _config.copyWith(isAudioMuted: status.isAudioMuted);
+      changed = true;
+    }
+    if (changed) {
+      notifyListeners();
+    }
+  }
+
   MatchSession? _currentSession;
   StreamSubscription? _scoreEventsSub;
   StreamSubscription? _matchSessionSub;
+  StreamSubscription<String>? _matchClockSub;
 
   MatchSession? get currentSession => _currentSession;
 
@@ -343,9 +375,25 @@ class StreamerProvider extends ChangeNotifier {
     Stream<ScoreEvent> eventsStream, {
     MatchSession? currentSession,
     Stream<MatchSession>? sessionStream,
+    Stream<String>? matchClockStream,
+    String? initialMatchClock,
   }) {
     if (currentSession != null) {
       _currentSession = currentSession;
+    }
+    if (initialMatchClock != null && initialMatchClock.isNotEmpty) {
+      _lastMatchClock = initialMatchClock;
+    }
+    _matchClockSub?.cancel();
+    if (matchClockStream != null) {
+      _matchClockSub = matchClockStream.listen((clockText) {
+        if (clockText.isNotEmpty) {
+          _lastMatchClock = clockText;
+          if (_currentSession != null) {
+            updateMatchSession(_currentSession!, matchClock: clockText);
+          }
+        }
+      });
     }
     _matchSessionSub?.cancel();
     if (sessionStream != null) {
@@ -382,6 +430,7 @@ class StreamerProvider extends ChangeNotifier {
   }
 
   String _lastMatchClock = '';
+  String get lastMatchClock => _lastMatchClock;
 
   int? get previewTextureId => _streamingService.nativeBridge.previewTextureId;
   bool get isPortraitStream => _streamingService.nativeBridge.isPortraitStream;
@@ -451,6 +500,10 @@ class StreamerProvider extends ChangeNotifier {
           timeline: _recordingService.sessionTimeline,
           matchSession: matchSession ?? _currentSession,
           isPortrait: isPortrait,
+          matchClock: _lastMatchClock,
+          useShortNames: _useThreeLetterAcronyms,
+          isOverlayVisible: _isOverlayVisible,
+          scale: _overlayScale,
         );
         notifyListeners();
         return started;
@@ -540,6 +593,7 @@ class StreamerProvider extends ChangeNotifier {
   void dispose() {
     _scoreEventsSub?.cancel();
     _matchSessionSub?.cancel();
+    _matchClockSub?.cancel();
     _transportService.dispose();
     _streamingService.dispose();
     _recordingService.dispose();

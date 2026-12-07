@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:go_router/go_router.dart';
@@ -12,6 +13,7 @@ import 'package:volleylive/presentation/providers/match_provider.dart';
 import 'package:volleylive/presentation/providers/p2p_connection_provider.dart';
 import 'package:volleylive/presentation/providers/streamer_provider.dart';
 import 'package:volleylive/presentation/screens/settings/scoreboard_customizer_modal.dart';
+import 'package:volleylive/presentation/screens/settings/stream_settings_modal.dart';
 import 'package:volleylive/presentation/widgets/scoreboard_overlay.dart';
 import 'package:volleylive/presentation/widgets/sports_ui_components.dart';
 
@@ -83,6 +85,51 @@ class _PhoneBMatchSetupScreenState extends State<PhoneBMatchSetupScreen> {
     });
   }
 
+  void _openStreamSettings(
+    BuildContext context,
+    MatchProvider matchProvider,
+    StreamerProvider streamerProvider,
+    P2PConnectionProvider p2pProvider,
+  ) {
+    showModalBottomSheet<bool>(
+      context: context,
+      isScrollControlled: true,
+      useRootNavigator: true,
+      backgroundColor: Colors.transparent,
+      builder: (_) => const StreamSettingsModal(),
+    ).then((_) async {
+      if (!mounted) return;
+      if (p2pProvider.connectionState == CameraConnectionState.connected) {
+        final key = await streamerProvider.config.resolveEffectiveStreamKey();
+        await p2pProvider.sendUpdateStreamConfig(
+          streamerProvider.config.copyWith(streamKey: key),
+        );
+      }
+      if (mounted) {
+        setState(() {});
+      }
+    });
+  }
+
+  Future<void> _syncMatchAndStreamToPhoneA(
+    MatchProvider matchProvider,
+    StreamerProvider streamerProvider,
+    P2PConnectionProvider p2pProvider,
+  ) async {
+    if (p2pProvider.connectionState != CameraConnectionState.connected) return;
+    final resolvedKey =
+        await streamerProvider.config.resolveEffectiveStreamKey();
+    await p2pProvider.sendUpdateOverlayConfig(
+      streamerProvider.buildOverlayBurnInState(matchProvider.session),
+      useThreeLetterAcronyms: streamerProvider.useThreeLetterAcronyms,
+      showServeIndicator: streamerProvider.showServeIndicator,
+      showTimeoutCountdown: streamerProvider.showTimeoutCountdown,
+    );
+    await p2pProvider.sendUpdateStreamConfig(
+      streamerProvider.config.copyWith(streamKey: resolvedKey),
+    );
+  }
+
   @override
   void dispose() {
     _tournamentController.dispose();
@@ -115,6 +162,23 @@ class _PhoneBMatchSetupScreenState extends State<PhoneBMatchSetupScreen> {
           },
         ),
         actions: [
+          TextButton.icon(
+            onPressed: () => _openStreamSettings(
+              context,
+              matchProvider,
+              streamerProvider,
+              p2pProvider,
+            ),
+            icon: const Icon(Icons.stream, color: AppTheme.amberAccent, size: 18),
+            label: const Text(
+              'RTMP / LIVE',
+              style: TextStyle(
+                color: AppTheme.amberAccent,
+                fontSize: 11,
+                fontWeight: FontWeight.w900,
+              ),
+            ),
+          ),
           TextButton.icon(
             onPressed: () => _openScoreboardStudio(context, matchProvider, streamerProvider),
             icon: const Icon(Icons.palette_outlined, color: AppTheme.cyanAccent, size: 18),
@@ -363,7 +427,17 @@ class _PhoneBMatchSetupScreenState extends State<PhoneBMatchSetupScreen> {
                   // 3. WYBÓR STYLU GRAFICZNEGO TABLICY WYNIKÓW + PODGLĄD NA ŻYWO WYSIWYG
                   _buildThemeSelector(context, matchProvider, streamerProvider),
 
-                  const SizedBox(height: 20),
+                  const SizedBox(height: 16),
+
+                  // 3B. KONFIGURACJA STRUMIENIA YOUTUBE / RTMP PRZED MECZEM
+                  _buildPreMatchRtmpConfigCard(
+                    context,
+                    matchProvider,
+                    streamerProvider,
+                    p2pProvider,
+                  ),
+
+                  const SizedBox(height: 16),
 
                   // 4. KARTA POŁĄCZENIA ZE SMARTFONEM KAMERĄ
                   GlassCard(
@@ -430,6 +504,11 @@ class _PhoneBMatchSetupScreenState extends State<PhoneBMatchSetupScreen> {
                                     : '192.168.68.51',
                                 pairingCode: 'VL-8492',
                                 role: DeviceRole.scorerPhoneB,
+                              );
+                              await _syncMatchAndStreamToPhoneA(
+                                matchProvider,
+                                streamerProvider,
+                                p2pProvider,
                               );
                             } catch (_) {}
                             if (context.mounted) {
@@ -641,53 +720,71 @@ class _PhoneBMatchSetupScreenState extends State<PhoneBMatchSetupScreen> {
                   const SizedBox(height: 16),
 
                   // WSKAŹNIK STATUSU POŁĄCZENIA P2P
-                  Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-                    decoration: BoxDecoration(
-                      color: streamerProvider.cameraLinkState == CameraConnectionState.connected
-                          ? AppTheme.greenLive.withValues(alpha: 0.15)
-                          : AppTheme.amberAccent.withValues(alpha: 0.15),
-                      borderRadius: BorderRadius.circular(14),
-                      border: Border.all(
-                        color: streamerProvider.cameraLinkState == CameraConnectionState.connected
-                            ? AppTheme.greenLive
-                            : AppTheme.amberAccent,
-                        width: 1.2,
-                      ),
-                    ),
-                    child: Row(
-                      children: [
-                        PulseDot(
-                          color: streamerProvider.cameraLinkState == CameraConnectionState.connected
-                              ? AppTheme.greenLive
-                              : AppTheme.amberAccent,
-                          size: 10,
+                  Builder(
+                    builder: (context) {
+                      final isDualConnected =
+                          p2pProvider.connectionState ==
+                              CameraConnectionState.connected ||
+                          p2pProvider.isCameraConnected;
+                      return Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 16,
+                          vertical: 12,
                         ),
-                        const SizedBox(width: 12),
-                        Expanded(
-                          child: Text(
-                            streamerProvider.cameraLinkState == CameraConnectionState.connected
-                                ? 'KAMERA PHONE A POŁĄCZONA (1080p 60FPS)'
-                                : 'Oczekiwanie na połączenie z Phone A...',
-                            style: TextStyle(
-                              fontSize: 12,
-                              fontWeight: FontWeight.w900,
-                              color: streamerProvider.cameraLinkState == CameraConnectionState.connected
-                                  ? AppTheme.greenLive
-                                  : AppTheme.amberAccent,
-                            ),
+                        decoration: BoxDecoration(
+                          color: isDualConnected
+                              ? AppTheme.greenLive.withValues(alpha: 0.15)
+                              : AppTheme.amberAccent.withValues(alpha: 0.15),
+                          borderRadius: BorderRadius.circular(14),
+                          border: Border.all(
+                            color: isDualConnected
+                                ? AppTheme.greenLive
+                                : AppTheme.amberAccent,
+                            width: 1.2,
                           ),
                         ),
-                      ],
-                    ),
+                        child: Row(
+                          children: [
+                            PulseDot(
+                              color: isDualConnected
+                                  ? AppTheme.greenLive
+                                  : AppTheme.amberAccent,
+                              size: 10,
+                            ),
+                            const SizedBox(width: 12),
+                            Expanded(
+                              child: Text(
+                                isDualConnected
+                                    ? 'KAMERA PHONE A POŁĄCZONA (${p2pProvider.remoteDeviceName})'
+                                    : 'Oczekiwanie na połączenie z Phone A...',
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w900,
+                                  color: isDualConnected
+                                      ? AppTheme.greenLive
+                                      : AppTheme.amberAccent,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      );
+                    },
                   ),
 
                   const SizedBox(height: 18),
 
                   // PRZYCISK WEJŚCIA DO KOKPITU MECZU
                   ElevatedButton.icon(
-                    onPressed: () {
-                      context.go(AppRouter.scorerRoute);
+                    onPressed: () async {
+                      await _syncMatchAndStreamToPhoneA(
+                        matchProvider,
+                        streamerProvider,
+                        p2pProvider,
+                      );
+                      if (context.mounted) {
+                        context.go(AppRouter.scorerRoute);
+                      }
                     },
                     icon: Icon(_selectedSport.icon, size: 20),
                     label: const Text('ROZPOCZNIJ TRANSMISJĘ & PRZEJDŹ DO KOKPITU', style: TextStyle(fontWeight: FontWeight.w900, fontSize: 13)),
@@ -999,6 +1096,109 @@ class _PhoneBMatchSetupScreenState extends State<PhoneBMatchSetupScreen> {
                 ),
               );
             }).toList(),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildPreMatchRtmpConfigCard(
+    BuildContext context,
+    MatchProvider matchProvider,
+    StreamerProvider streamerProvider,
+    P2PConnectionProvider p2pProvider,
+  ) {
+    final config = streamerProvider.config;
+    final hasKey =
+        config.streamKey.trim().isNotEmpty ||
+        config.credentialReference.isNotEmpty ||
+        (p2pProvider.phoneAStatus?.hasStreamKey ?? false);
+    final isReady =
+        config.serverUrl.trim().isNotEmpty &&
+        (!config.requiresStreamKey || hasKey);
+
+    return GlassCard(
+      borderColor: AppTheme.amberAccent.withValues(alpha: 0.55),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              const Icon(Icons.live_tv, color: AppTheme.amberAccent, size: 18),
+              const SizedBox(width: 8),
+              const Expanded(
+                child: Text(
+                  'KONFIGURACJA STRUMIENIA YOUTUBE / RTMP',
+                  style: TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w900,
+                    letterSpacing: 0.8,
+                    color: AppTheme.amberAccent,
+                  ),
+                ),
+              ),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                decoration: BoxDecoration(
+                  color: (isReady ? AppTheme.greenLive : AppTheme.amberAccent)
+                      .withValues(alpha: 0.18),
+                  borderRadius: BorderRadius.circular(6),
+                ),
+                child: Text(
+                  isReady ? 'GOTOWY' : 'DO USTAWIENIA',
+                  style: TextStyle(
+                    fontSize: 9,
+                    fontWeight: FontWeight.w900,
+                    color: isReady ? AppTheme.greenLive : AppTheme.amberAccent,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          Text(
+            'Profil: ${config.preset.label} (${config.resolution} • ${config.fps} FPS)',
+            style: const TextStyle(
+              fontSize: 12,
+              fontWeight: FontWeight.bold,
+              color: Colors.white,
+            ),
+          ),
+          const SizedBox(height: 3),
+          Text(
+            hasKey
+                ? 'Klucz transmisji: ${streamerProvider.maskedStreamKey}'
+                : (config.requiresStreamKey
+                      ? 'Brak klucza YouTube — ustaw przed startem transmisji Live'
+                      : 'Własny serwer RTMP: ${config.serverUrl}'),
+            style: const TextStyle(
+              fontSize: 11,
+              color: AppTheme.textSecondary,
+            ),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+          ),
+          const SizedBox(height: 10),
+          OutlinedButton.icon(
+            onPressed: () => _openStreamSettings(
+              context,
+              matchProvider,
+              streamerProvider,
+              p2pProvider,
+            ),
+            icon: const Icon(Icons.stream, size: 17),
+            label: const Text(
+              'KONFIGURUJ YOUTUBE / RTMP',
+              style: TextStyle(fontSize: 11, fontWeight: FontWeight.w900),
+            ),
+            style: OutlinedButton.styleFrom(
+              foregroundColor: AppTheme.amberAccent,
+              side: const BorderSide(color: AppTheme.amberAccent),
+              minimumSize: const Size(double.infinity, 42),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(12),
+              ),
+            ),
           ),
         ],
       ),

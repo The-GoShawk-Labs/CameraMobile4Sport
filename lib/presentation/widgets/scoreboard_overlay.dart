@@ -162,7 +162,10 @@ class ScoreboardOverlay extends StatelessWidget {
             anchorPosition == ScoreboardAnchorPosition.topCenter ||
             anchorPosition == ScoreboardAnchorPosition.topRight;
         final marginX = videoW * (isPortraitVideo ? 0.035 : ScoreboardAnchorPosition.safeMarginX);
-        final marginY = videoH * ScoreboardAnchorPosition.safeMarginY + (isTopAnchor ? topOffset : 0.0);
+        final marginY = videoH * ScoreboardAnchorPosition.safeMarginY;
+        final double topAnchorY = isPortraitVideo && topOffset > 0.0
+            ? topOffset
+            : ((offsetY + marginY) > topOffset ? (offsetY + marginY) : topOffset);
 
         double left;
         double top;
@@ -170,15 +173,15 @@ class ScoreboardOverlay extends StatelessWidget {
         switch (anchorPosition) {
           case ScoreboardAnchorPosition.topLeft:
             left = offsetX + marginX;
-            top = offsetY + marginY;
+            top = topAnchorY;
             break;
           case ScoreboardAnchorPosition.topCenter:
             left = offsetX + (videoW - cardW) / 2.0;
-            top = offsetY + marginY;
+            top = topAnchorY;
             break;
           case ScoreboardAnchorPosition.topRight:
             left = offsetX + videoW - marginX - cardW;
-            top = offsetY + marginY;
+            top = topAnchorY;
             break;
           case ScoreboardAnchorPosition.bottomLeft:
             left = offsetX + marginX;
@@ -194,12 +197,16 @@ class ScoreboardOverlay extends StatelessWidget {
             break;
         }
 
-        // Gwarancja, że widżet nigdy nie wyjdzie poza granice aktywnego strumienia wideo
+        // Gwarancja, że widżet nigdy nie wyjdzie poza granice widoku
         final minLeft = offsetX;
         final maxLeft = (offsetX + videoW - cardW) > minLeft
             ? (offsetX + videoW - cardW)
             : minLeft;
-        final minTop = offsetY + (isTopAnchor ? topOffset : 0.0);
+        final double minTop = isTopAnchor
+            ? (isPortraitVideo && topOffset > 0.0
+                ? topOffset
+                : (offsetY > topOffset ? offsetY : topOffset))
+            : offsetY;
         final maxTop = (offsetY + videoH - cardH) > minTop
             ? (offsetY + videoH - cardH)
             : minTop;

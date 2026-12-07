@@ -1,9 +1,14 @@
 package com.goshawk.volleylive.volleylive
 
+import android.Manifest
+import android.content.pm.PackageManager
 import android.graphics.ImageFormat
 import android.graphics.Rect
 import android.graphics.YuvImage
+import android.os.Build
+import com.goshawk.volleylive.stream.BroadcastKeepAliveService
 import com.goshawk.volleylive.stream.RootEncoderLiveStreamService
+import com.goshawk.volleylive.stream.SystemPowerHelper
 import com.goshawk.volleylive.stream.VolleyballScoreboardData
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
@@ -21,11 +26,21 @@ class MainActivity : FlutterActivity() {
     private val YUV_CHANNEL = "com.goshawk.volleylive/yuv_converter"
     private val LIVE_STREAM_CHANNEL = "com.goshawk.volleylive/live_stream_bridge"
     private val STREAM_EVENT_CHANNEL = "com.goshawk.volleylive/stream_events"
+    private val POWER_GUARD_CHANNEL = "com.goshawk.volleylive/power_guard"
+    private val NOTIFICATION_PERMISSION_REQ_CODE = 4103
 
     private val backgroundScope = CoroutineScope(Dispatchers.IO + SupervisorJob())
     private var streamService: RootEncoderLiveStreamService? = null
     private var previewTextureEntry: TextureRegistry.SurfaceTextureEntry? = null
     private var eventSink: EventChannel.EventSink? = null
+    @Volatile
+    private var nativeMediaKeepAlive = false
+    @Volatile
+    private var flutterKeepAlive = false
+    @Volatile
+    private var flutterKeepAliveWithCameraMic = false
+    private var lastKeepAliveTitle = "VolleyLive — Transmisja aktywna"
+    private var lastKeepAliveSubtitle = "Utrzymywanie ciągłości transmisji i sterowania P2P"
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
@@ -39,6 +54,8 @@ class MainActivity : FlutterActivity() {
                         val width = call.argument<Int>("width") ?: return@setMethodCallHandler result.error("INVALID_ARGS", "Missing width", null)
                         val height = call.argument<Int>("height") ?: return@setMethodCallHandler result.error("INVALID_ARGS", "Missing height", null)
                         val quality = call.argument<Int>("quality") ?: 60
+                        val rotationDegrees = call.argument<Int>("rotationDegrees") ?: 0
+                        val mirrorHorizontal = call.argument<Boolean>("mirrorHorizontal") ?: false
 
                         CoroutineScope(Dispatchers.Default).launch {
                             try {
@@ -75,10 +92,9 @@ class MainActivity : FlutterActivity() {
                                         }
                                     }
                                 }
-                                val yuvImage = YuvImage(finalNv21, ImageFormat.NV21, outW, outH, null)
-                                val out = ByteArrayOutputStream()
-                                yuvImage.compressToJpeg(Rect(0, 0, outW, outH), quality, out)
-                                val jpegBytes = out.toByteArray()
+                                val jpegBytes = compressNv21ToJpegWithRotation(
+                                    finalNv21, outW, outH, quality, rotationDegrees, mirrorHorizontal
+                                )
                                 runOnUiThread {
                                     result.success(jpegBytes)
                                 }
@@ -98,6 +114,8 @@ class MainActivity : FlutterActivity() {
                         val yRowStride = call.argument<Int>("yRowStride") ?: width
                         val uvRowStride = call.argument<Int>("uvRowStride") ?: width
                         val quality = call.argument<Int>("quality") ?: 60
+                        val rotationDegrees = call.argument<Int>("rotationDegrees") ?: 0
+                        val mirrorHorizontal = call.argument<Boolean>("mirrorHorizontal") ?: false
 
                         CoroutineScope(Dispatchers.Default).launch {
                             try {
@@ -148,10 +166,9 @@ class MainActivity : FlutterActivity() {
                                         }
                                     }
                                 }
-                                val yuvImage = YuvImage(nv21, ImageFormat.NV21, outW, outH, null)
-                                val out = ByteArrayOutputStream()
-                                yuvImage.compressToJpeg(Rect(0, 0, outW, outH), quality, out)
-                                val jpegBytes = out.toByteArray()
+                                val jpegBytes = compressNv21ToJpegWithRotation(
+                                    nv21, outW, outH, quality, rotationDegrees, mirrorHorizontal
+                                )
                                 runOnUiThread {
                                     result.success(jpegBytes)
                                 }
@@ -168,6 +185,8 @@ class MainActivity : FlutterActivity() {
                         val width = call.argument<Int>("width") ?: return@setMethodCallHandler result.error("INVALID_ARGS", "Missing width", null)
                         val height = call.argument<Int>("height") ?: return@setMethodCallHandler result.error("INVALID_ARGS", "Missing height", null)
                         val quality = call.argument<Int>("quality") ?: 60
+                        val rotationDegrees = call.argument<Int>("rotationDegrees") ?: 0
+                        val mirrorHorizontal = call.argument<Boolean>("mirrorHorizontal") ?: false
 
                         if (directNv21 != null) {
                             CoroutineScope(Dispatchers.Default).launch {
@@ -205,10 +224,9 @@ class MainActivity : FlutterActivity() {
                                             }
                                         }
                                     }
-                                    val yuvImage = YuvImage(finalNv21, ImageFormat.NV21, outW, outH, null)
-                                    val out = ByteArrayOutputStream()
-                                    yuvImage.compressToJpeg(Rect(0, 0, outW, outH), quality, out)
-                                    val jpegBytes = out.toByteArray()
+                                    val jpegBytes = compressNv21ToJpegWithRotation(
+                                        finalNv21, outW, outH, quality, rotationDegrees, mirrorHorizontal
+                                    )
                                     runOnUiThread {
                                         result.success(jpegBytes)
                                     }
@@ -278,10 +296,9 @@ class MainActivity : FlutterActivity() {
                                     }
                                 }
 
-                                val yuvImage = YuvImage(nv21, ImageFormat.NV21, outW, outH, null)
-                                val out = ByteArrayOutputStream()
-                                yuvImage.compressToJpeg(Rect(0, 0, outW, outH), quality, out)
-                                val jpegBytes = out.toByteArray()
+                                val jpegBytes = compressNv21ToJpegWithRotation(
+                                    nv21, outW, outH, quality, rotationDegrees, mirrorHorizontal
+                                )
                                 runOnUiThread {
                                     result.success(jpegBytes)
                                 }
@@ -341,7 +358,7 @@ class MainActivity : FlutterActivity() {
                         val fps = call.argument<Int>("fps") ?: 30
                         val videoBitrate = call.argument<Int>("videoBitrate")
                             ?: call.argument<Int>("bitrate")
-                            ?: 4_000_000
+                            ?: 6_800_000
                         val audioBitrate = call.argument<Int>("audioBitrate") ?: 128_000
                         val gopSeconds = (call.argument<Double>("gopSeconds") ?: 2.0).toFloat()
                         val audioSampleRate = call.argument<Int>("audioSampleRate") ?: 48_000
@@ -386,13 +403,18 @@ class MainActivity : FlutterActivity() {
                         val height = call.argument<Int>("height") ?: 1080
                         val bitrate = call.argument<Int>("bitrate")
                             ?: call.argument<Int>("videoBitrate")
-                            ?: 4_000_000
+                            ?: 6_800_000
                         val fps = call.argument<Int>("fps") ?: 30
                         val isPortrait = call.argument<Boolean>("isPortrait")
                         val scoreboardMap = call.argument<Map<String, Any>>("scoreboard")
 
                         backgroundScope.launch {
                             scoreboardMap?.let { updateScoreboardFromMap(it) }
+                            updateKeepAliveState(
+                                nativeActive = true,
+                                title = "VolleyLive — Transmisja LIVE",
+                                subtitle = "Aktywna transmisja wideo (${width}x${height} @ ${fps}fps)"
+                            )
                             streamService?.startStream(
                                 rtmpUrl = rtmpUrl,
                                 streamKey = streamKey,
@@ -405,6 +427,9 @@ class MainActivity : FlutterActivity() {
                                     runOnUiThread { result.success(true) }
                                 },
                                 onError = { err ->
+                                    val stillBusy = (streamService?.isStreaming() == true) ||
+                                        (streamService?.isRecording() == true)
+                                    updateKeepAliveState(nativeActive = stillBusy)
                                     runOnUiThread { result.error("STREAM_FAILED", err, null) }
                                 }
                             )
@@ -414,6 +439,12 @@ class MainActivity : FlutterActivity() {
                     "stopStream" -> {
                         backgroundScope.launch {
                             streamService?.stopStream()
+                            val stillRecording = streamService?.isRecording() == true
+                            updateKeepAliveState(
+                                nativeActive = stillRecording,
+                                title = if (stillRecording) "VolleyLive — Nagrywanie meczu" else null,
+                                subtitle = if (stillRecording) "Trwa lokalny zapis wideo MP4" else null
+                            )
                             runOnUiThread {
                                 result.success(true)
                             }
@@ -427,12 +458,24 @@ class MainActivity : FlutterActivity() {
                             return@setMethodCallHandler
                         }
                         backgroundScope.launch {
+                            updateKeepAliveState(
+                                nativeActive = true,
+                                title = if (streamService?.isStreaming() == true) {
+                                    "VolleyLive — Transmisja LIVE + REC"
+                                } else {
+                                    "VolleyLive — Nagrywanie meczu"
+                                },
+                                subtitle = "Ochrona ciągłości zapisu i strumienia wideo"
+                            )
                             streamService?.startRecord(
                                 filePath = filePath,
                                 onSuccess = {
                                     runOnUiThread { result.success(true) }
                                 },
                                 onError = { err ->
+                                    val stillBusy = (streamService?.isStreaming() == true) ||
+                                        (streamService?.isRecording() == true)
+                                    updateKeepAliveState(nativeActive = stillBusy)
                                     runOnUiThread { result.error("RECORD_FAILED", err, null) }
                                 }
                             )
@@ -443,6 +486,12 @@ class MainActivity : FlutterActivity() {
                         backgroundScope.launch {
                             streamService?.stopRecord(
                                 onSuccess = { path ->
+                                    val stillStreaming = streamService?.isStreaming() == true
+                                    updateKeepAliveState(
+                                        nativeActive = stillStreaming,
+                                        title = if (stillStreaming) "VolleyLive — Transmisja LIVE" else null,
+                                        subtitle = if (stillStreaming) "Aktywna transmisja wideo" else null
+                                    )
                                     runOnUiThread { result.success(path) }
                                 },
                                 onError = { err ->
@@ -635,6 +684,207 @@ class MainActivity : FlutterActivity() {
                     else -> result.notImplemented()
                 }
             }
+
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, POWER_GUARD_CHANNEL)
+            .setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "startKeepAlive" -> {
+                        val withCameraMic = call.argument<Boolean>("withCameraMic") ?: false
+                        val title = call.argument<String>("title") ?: "VolleyLive — Transmisja aktywna"
+                        val subtitle = call.argument<String>("subtitle")
+                            ?: "Utrzymywanie ciągłości transmisji i sterowania P2P"
+                        requestNotificationPermissionIfNeeded()
+                        updateKeepAliveState(
+                            flutterActive = true,
+                            flutterWithCameraMic = withCameraMic,
+                            title = title,
+                            subtitle = subtitle
+                        )
+                        result.success(true)
+                    }
+
+                    "stopKeepAlive" -> {
+                        updateKeepAliveState(flutterActive = false, flutterWithCameraMic = false)
+                        result.success(true)
+                    }
+
+                    "isIgnoringBatteryOptimizations" -> {
+                        result.success(SystemPowerHelper.isIgnoringBatteryOptimizations(applicationContext))
+                    }
+
+                    "openBatteryOptimizationSettings" -> {
+                        result.success(SystemPowerHelper.openBatteryOptimizationSettings(this))
+                    }
+
+                    "getDeviceHealth" -> {
+                        result.success(SystemPowerHelper.getDeviceHealth(applicationContext))
+                    }
+
+                    "setScreenDimmed" -> {
+                        val dimmed = call.argument<Boolean>("dimmed") ?: false
+                        SystemPowerHelper.setScreenDimmed(this, dimmed)
+                        result.success(true)
+                    }
+
+                    else -> result.notImplemented()
+                }
+            }
+    }
+
+    private fun requestNotificationPermissionIfNeeded() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            if (checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+                try {
+                    requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), NOTIFICATION_PERMISSION_REQ_CODE)
+                } catch (_: Exception) {}
+            }
+        }
+    }
+
+    @Synchronized
+    private fun updateKeepAliveState(
+        nativeActive: Boolean? = null,
+        flutterActive: Boolean? = null,
+        flutterWithCameraMic: Boolean? = null,
+        title: String? = null,
+        subtitle: String? = null
+    ) {
+        if (nativeActive != null) {
+            nativeMediaKeepAlive = nativeActive
+        }
+        if (flutterActive != null) {
+            flutterKeepAlive = flutterActive
+        }
+        if (flutterWithCameraMic != null) {
+            flutterKeepAliveWithCameraMic = flutterWithCameraMic
+        }
+        if (!title.isNullOrBlank()) {
+            lastKeepAliveTitle = title
+        }
+        if (!subtitle.isNullOrBlank()) {
+            lastKeepAliveSubtitle = subtitle
+        }
+
+        val shouldRun = nativeMediaKeepAlive || flutterKeepAlive
+        if (shouldRun) {
+            val withCameraMic = nativeMediaKeepAlive || flutterKeepAliveWithCameraMic
+            BroadcastKeepAliveService.start(
+                context = applicationContext,
+                withCameraMic = withCameraMic,
+                title = lastKeepAliveTitle,
+                subtitle = lastKeepAliveSubtitle
+            )
+        } else {
+            BroadcastKeepAliveService.stop(applicationContext)
+        }
+    }
+
+    private fun compressNv21ToJpegWithRotation(
+        nv21: ByteArray,
+        width: Int,
+        height: Int,
+        quality: Int,
+        rotationDegrees: Int,
+        mirrorHorizontal: Boolean = false
+    ): ByteArray {
+        val rot = ((rotationDegrees % 360) + 360) % 360
+        val finalNv21: ByteArray
+        val finalW: Int
+        val finalH: Int
+
+        if (rot == 0 && !mirrorHorizontal) {
+            finalNv21 = nv21
+            finalW = width
+            finalH = height
+        } else {
+            val swapDims = rot == 90 || rot == 270
+            finalW = if (swapDims) height else width
+            finalH = if (swapDims) width else height
+            val dst = ByteArray(finalW * finalH * 3 / 2)
+
+            // Y plane rotation + optional horizontal mirror
+            for (y in 0 until height) {
+                val srcRow = y * width
+                for (x in 0 until width) {
+                    var dstX: Int
+                    val dstY: Int
+                    when (rot) {
+                        90 -> {
+                            dstX = height - 1 - y
+                            dstY = x
+                        }
+                        180 -> {
+                            dstX = width - 1 - x
+                            dstY = height - 1 - y
+                        }
+                        270 -> {
+                            dstX = y
+                            dstY = width - 1 - x
+                        }
+                        else -> {
+                            dstX = x
+                            dstY = y
+                        }
+                    }
+                    if (mirrorHorizontal) {
+                        dstX = finalW - 1 - dstX
+                    }
+                    val srcIdx = srcRow + x
+                    val dstIdx = dstY * finalW + dstX
+                    if (srcIdx < nv21.size && dstIdx in dst.indices) {
+                        dst[dstIdx] = nv21[srcIdx]
+                    }
+                }
+            }
+
+            // Interleaved VU plane rotation + optional horizontal mirror
+            val srcUvBase = width * height
+            val dstUvBase = finalW * finalH
+            val srcUvW = width / 2
+            val srcUvH = height / 2
+            val dstUvW = finalW / 2
+            for (cy in 0 until srcUvH) {
+                val srcRow = srcUvBase + cy * width
+                for (cx in 0 until srcUvW) {
+                    var dstCx: Int
+                    val dstCy: Int
+                    when (rot) {
+                        90 -> {
+                            dstCx = srcUvH - 1 - cy
+                            dstCy = cx
+                        }
+                        180 -> {
+                            dstCx = srcUvW - 1 - cx
+                            dstCy = srcUvH - 1 - cy
+                        }
+                        270 -> {
+                            dstCx = cy
+                            dstCy = srcUvW - 1 - cx
+                        }
+                        else -> {
+                            dstCx = cx
+                            dstCy = cy
+                        }
+                    }
+                    if (mirrorHorizontal) {
+                        dstCx = dstUvW - 1 - dstCx
+                    }
+                    val srcIdx = srcRow + cx * 2
+                    val dstIdx = dstUvBase + dstCy * finalW + dstCx * 2
+                    if (srcIdx + 1 < nv21.size && dstIdx + 1 < dst.size) {
+                        dst[dstIdx] = nv21[srcIdx]
+                        dst[dstIdx + 1] = nv21[srcIdx + 1]
+                    }
+                }
+            }
+
+            finalNv21 = dst
+        }
+
+        val yuvImage = YuvImage(finalNv21, ImageFormat.NV21, finalW, finalH, null)
+        val out = ByteArrayOutputStream()
+        yuvImage.compressToJpeg(Rect(0, 0, finalW, finalH), quality, out)
+        return out.toByteArray()
     }
 
     private fun updateScoreboardFromMap(map: Map<String, Any>) {
@@ -670,6 +920,8 @@ class MainActivity : FlutterActivity() {
 
     override fun onDestroy() {
         super.onDestroy()
+        SystemPowerHelper.setScreenDimmed(this, false)
+        BroadcastKeepAliveService.stop(applicationContext)
         streamService?.release()
         try {
             previewTextureEntry?.release()
