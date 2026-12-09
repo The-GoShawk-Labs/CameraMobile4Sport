@@ -226,7 +226,16 @@ class RecordingService implements IRecordingService {
           subDirectory: storageFolder,
           recordingType: recordingType,
         );
-        final success = await nativeStreamBridge.startRecord(targetPath);
+        final isPortrait = _activeOrientation == RecordedVideoOrientation.portrait;
+        final success = await nativeStreamBridge.startRecord(
+          targetPath,
+          width: encodingWidth,
+          height: encodingHeight,
+          fps: encodingFps,
+          bitrate: (encodingBitrateMbps * 1000000).round(),
+          isPortrait: isPortrait,
+          burnScoreboard: recordingType != RecordingType.rawCamera,
+        );
         if (success) {
           _isNativeStreamRecordingActive = true;
           _activeNativeRecordPath = targetPath;
@@ -549,6 +558,13 @@ class RecordingService implements IRecordingService {
 
     // 2. Finalizacja pliku w dedykowanym katalogu aplikacji
     final targetFolder = storageFolder ?? _activeStorageFolder;
+    final needsPostFfmpegBurnIn =
+        (_activeRecordingType == RecordingType.programWithScoreboard ||
+            _activeRecordingType == RecordingType.dual) &&
+        !_isNativeStreamRecordingActive &&
+        !(_activeRemoteFramesIncludeProgramOverlay &&
+            remoteProgramSourcePath != null);
+
     try {
       final initialType = _activeRecordingType == RecordingType.dual
           ? RecordingType.rawCamera
@@ -561,6 +577,7 @@ class RecordingService implements IRecordingService {
         subDirectory: targetFolder,
         recordedOrientation: _activeOrientation,
         recordingType: initialType,
+        publishToPublicStorage: !needsPostFfmpegBurnIn,
       );
       var scoreboardIncluded = false;
 
@@ -577,6 +594,7 @@ class RecordingService implements IRecordingService {
           subDirectory: targetFolder,
           recordedOrientation: _activeOrientation,
           recordingType: RecordingType.programWithScoreboard,
+          publishToPublicStorage: !needsPostFfmpegBurnIn,
         );
         final programFile = File(programResult.filePath);
         final rawFile = File(rawResult.filePath);
@@ -731,7 +749,46 @@ class RecordingService implements IRecordingService {
         }
       }
 
-      // Zaktualizuj faktyczny rozmiar głównego pliku na dysku
+      // Zaktualizuj faktyczny rozmiar głównego pliku na dysku i opublikuj w publicznym MediaStore jeśli odroczono
+      if (needsPostFfmpegBurnIn &&
+          !_isCurrentSessionSimulated &&
+          targetFolder != null &&
+          VideoStorageService.isPublicMediaSubPath(targetFolder)) {
+        final publishedMain = await _storageService.publishToPublicMediaStore(
+          sourcePath: result.filePath,
+          subDirectory: targetFolder,
+          displayName: result.fileName,
+          deleteSource: true,
+        );
+        if (publishedMain != null) {
+          result = result.copyWith(
+            filePath: publishedMain.filePath,
+            displayRelativePath: publishedMain.displayRelativePath,
+            fileSizeBytes: publishedMain.fileSizeBytes,
+            mediaStoreUri: publishedMain.mediaStoreUri,
+          );
+        }
+        if (result.secondaryFilePath != null &&
+            File(result.secondaryFilePath!).existsSync()) {
+          final publishedSecondary =
+              await _storageService.publishToPublicMediaStore(
+            sourcePath: result.secondaryFilePath!,
+            subDirectory: targetFolder,
+            displayName: result.secondaryFileName,
+            deleteSource: true,
+          );
+          if (publishedSecondary != null) {
+            result = result.copyWith(
+              secondaryFilePath: publishedSecondary.filePath,
+              secondaryDisplayRelativePath:
+                  publishedSecondary.displayRelativePath,
+              secondaryFileSizeBytes: publishedSecondary.fileSizeBytes,
+              secondaryMediaStoreUri: publishedSecondary.mediaStoreUri,
+            );
+          }
+        }
+      }
+
       final finalFile = File(result.filePath);
       final actualSizeBytes = finalFile.existsSync()
           ? finalFile.lengthSync()

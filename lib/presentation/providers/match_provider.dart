@@ -35,6 +35,7 @@ class MatchProvider extends ChangeNotifier {
   Duration _accumulatedDuration = Duration.zero;
   bool _isMatchTimerRunning = false;
   Timer? _tickerTimer;
+  int _lastEmittedSecond = 0;
 
   MatchProvider() {
     _initDefaultSession();
@@ -53,6 +54,8 @@ class MatchProvider extends ChangeNotifier {
   Duration get matchDuration =>
       _accumulatedDuration + (_stopwatch.isRunning ? _stopwatch.elapsed : Duration.zero);
   bool get isMatchTimerRunning => _isMatchTimerRunning;
+  bool get shouldShowScoreboardClock =>
+      _isMatchTimerRunning || matchDuration > Duration.zero;
 
   String get formattedMatchDuration {
     final dur = matchDuration;
@@ -65,6 +68,20 @@ class MatchProvider extends ChangeNotifier {
     return '$minutes:$seconds';
   }
 
+  void _startAlignedTicker() {
+    _tickerTimer?.cancel();
+    _lastEmittedSecond = matchDuration.inSeconds;
+    _tickerTimer = Timer.periodic(const Duration(milliseconds: 100), (_) {
+      if (!_isMatchTimerRunning) return;
+      final currentSec = matchDuration.inSeconds;
+      if (currentSec != _lastEmittedSecond) {
+        _lastEmittedSecond = currentSec;
+        _notifyScoreboardBridge();
+        notifyListeners();
+      }
+    });
+  }
+
   void toggleMatchTimer() {
     if (_isMatchTimerRunning) {
       _tickerTimer?.cancel();
@@ -72,16 +89,13 @@ class MatchProvider extends ChangeNotifier {
       _stopwatch.reset();
       _stopwatch.stop();
       _isMatchTimerRunning = false;
+      _lastEmittedSecond = matchDuration.inSeconds;
       _notifyScoreboardBridge();
     } else {
       _isMatchTimerRunning = true;
       _stopwatch.start();
-      _tickerTimer?.cancel();
       _notifyScoreboardBridge();
-      _tickerTimer = Timer.periodic(const Duration(seconds: 1), (_) {
-        _notifyScoreboardBridge();
-        notifyListeners();
-      });
+      _startAlignedTicker();
     }
     notifyListeners();
   }
@@ -92,6 +106,7 @@ class MatchProvider extends ChangeNotifier {
     _stopwatch.stop();
     _isMatchTimerRunning = false;
     _accumulatedDuration = Duration.zero;
+    _lastEmittedSecond = 0;
     NativeStreamBurnerBridge().resetMatchClock();
     _notifyScoreboardBridge(forceClockReset: true);
     notifyListeners();
@@ -136,6 +151,7 @@ class MatchProvider extends ChangeNotifier {
           bridge.lastAnchorPosition,
         ),
         matchClock: clockText,
+        showMatchClock: shouldShowScoreboardClock,
         style: ScoreboardThemeStyle.values.firstWhere(
           (s) => s.name == bridge.lastStyle,
           orElse: () => ScoreboardThemeStyle.tvProBroadcast,
@@ -175,15 +191,12 @@ class MatchProvider extends ChangeNotifier {
       if (targetRunning) {
         _isMatchTimerRunning = true;
         _stopwatch.start();
-        _tickerTimer?.cancel();
-        _tickerTimer = Timer.periodic(const Duration(seconds: 1), (_) {
-          _notifyScoreboardBridge();
-          notifyListeners();
-        });
+        _startAlignedTicker();
       } else {
         _tickerTimer?.cancel();
         _stopwatch.stop();
         _isMatchTimerRunning = false;
+        _lastEmittedSecond = targetSeconds;
         if (targetSeconds == 0 && prevDuration > 0) {
           NativeStreamBurnerBridge().resetMatchClock();
           didResetClock = true;

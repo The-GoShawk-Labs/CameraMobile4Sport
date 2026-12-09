@@ -376,9 +376,18 @@ class _StreamSettingsModalState extends State<StreamSettingsModal> {
                 border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
                 suffixIcon: PopupMenuButton<String>(
                   icon: const Icon(Icons.arrow_drop_down, color: AppTheme.cyanAccent),
-                  onSelected: (url) {
+                  onSelected: (url) async {
                     _urlController.text = url;
-                    streamer.updateStreamConfig(config.copyWith(serverUrl: url));
+                    var nextConfig = config.copyWith(serverUrl: url);
+                    if (!nextConfig.requiresStreamKey &&
+                        nextConfig.isCustomRtmp &&
+                        _keyController.text.trim() ==
+                            StreamConfig.defaultYouTubeStreamKey) {
+                      _keyController.clear();
+                      nextConfig = nextConfig.copyWith(streamKey: '');
+                      await streamer.saveStreamKey('');
+                    }
+                    streamer.updateStreamConfig(nextConfig);
                     unawaited(_syncToPhoneA(p2p, streamer));
                   },
                   itemBuilder: (context) => [

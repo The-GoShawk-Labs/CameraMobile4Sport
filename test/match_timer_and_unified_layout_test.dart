@@ -6,6 +6,8 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:volleylive/data/models/p2p_message.dart';
 import 'package:volleylive/domain/models/connection_state.dart';
 import 'package:volleylive/domain/models/match_session.dart';
+import 'package:volleylive/domain/models/scoreboard_burn_in_state.dart';
+import 'package:volleylive/domain/models/streaming_config.dart';
 import 'package:volleylive/presentation/providers/camera_provider.dart';
 import 'package:volleylive/presentation/providers/match_provider.dart';
 import 'package:volleylive/presentation/providers/p2p_connection_provider.dart';
@@ -440,6 +442,96 @@ void main() {
       // Scoreboard MUST NOT sit on the left or right black pillarbox bars
       expect(cardTopLeft.dx - boxTopLeft.dx, greaterThanOrEqualTo(expectedOffsetX - 0.5));
       expect(cardTopRight.dx - boxTopLeft.dx, lessThanOrEqualTo(expectedOffsetX + expectedVideoW + 0.5));
+    });
+
+    test('MatchProvider sends showMatchClock=true immediately on start and false after reset', () async {
+      final receivedBridgeMaps = <Map<String, dynamic>>[];
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(bridgeChannel, (call) async {
+            if (call.method == 'updateScoreboardData') {
+              receivedBridgeMaps.add(
+                Map<String, dynamic>.from(call.arguments as Map),
+              );
+            }
+            return true;
+          });
+      addTearDown(() {
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(bridgeChannel, null);
+      });
+
+      final match = MatchProvider();
+      addTearDown(match.dispose);
+
+      expect(match.shouldShowScoreboardClock, isFalse);
+
+      // Start timer -> showMatchClock must become true immediately even at 00:00
+      match.toggleMatchTimer();
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      expect(match.shouldShowScoreboardClock, isTrue);
+      expect(receivedBridgeMaps, isNotEmpty);
+      expect(receivedBridgeMaps.last['showMatchClock'], isTrue);
+
+      // Wait > 1s, pause -> clock stays visible
+      await Future<void>.delayed(const Duration(milliseconds: 1100));
+      match.toggleMatchTimer();
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      expect(match.shouldShowScoreboardClock, isTrue);
+      expect(receivedBridgeMaps.last['showMatchClock'], isTrue);
+
+      // Reset -> clock hides again
+      match.resetMatchTimer();
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      expect(match.shouldShowScoreboardClock, isFalse);
+      expect(receivedBridgeMaps.last['showMatchClock'], isFalse);
+
+      // Verify VolleyballScoreboardState serialization preserves showMatchClock
+      final roundtrip = VolleyballScoreboardState.fromMap(receivedBridgeMaps.last);
+      expect(roundtrip.showMatchClock, isFalse);
+    });
+
+    testWidgets('ScoreboardOverlay hides 00:00 before start and shows 00:00 immediately when showMatchClock=true across all styles', (
+      tester,
+    ) async {
+      final session = MatchProvider().session;
+
+      for (final style in ScoreboardThemeStyle.values) {
+        // Hidden before start
+        await tester.pumpWidget(
+          MaterialApp(
+            home: Scaffold(
+              body: ScoreboardOverlay(
+                session: session,
+                style: style,
+                isStandaloneCard: true,
+                matchDuration: Duration.zero,
+                showMatchClock: false,
+                animate: false,
+              ),
+            ),
+          ),
+        );
+        await tester.pump();
+        expect(find.textContaining('00:00'), findsNothing, reason: 'Style $style should hide 00:00 before start');
+
+        // Visible immediately on start
+        await tester.pumpWidget(
+          MaterialApp(
+            home: Scaffold(
+              body: ScoreboardOverlay(
+                session: session,
+                style: style,
+                isStandaloneCard: true,
+                matchDuration: Duration.zero,
+                showMatchClock: true,
+                animate: false,
+              ),
+            ),
+          ),
+        );
+        await tester.pump();
+        expect(find.textContaining('00:00'), findsOneWidget, reason: 'Style $style should show 00:00 immediately when started');
+      }
     });
   });
 }

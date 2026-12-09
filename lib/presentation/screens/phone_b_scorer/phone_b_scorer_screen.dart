@@ -50,6 +50,7 @@ class _PhoneBScorerScreenState extends State<PhoneBScorerScreen>
   bool _isLandscapeFullScreenPreview = false;
   Timer? _streamTimeoutTimer;
   StreamerProvider? _streamerRef;
+  P2PConnectionProvider? _p2pRef;
   StreamingState _previousStreamingState = StreamingState.idle;
   bool? _lastKeepAwakeState;
   bool? _lastOrientationIsPortrait;
@@ -1182,6 +1183,8 @@ class _PhoneBScorerScreenState extends State<PhoneBScorerScreen>
         sessionStream: match.sessionStream,
         matchClockStream: match.matchClockStream,
         initialMatchClock: match.formattedMatchDuration,
+        initialShowMatchClock: match.shouldShowScoreboardClock,
+        isMatchClockVisible: () => match.shouldShowScoreboardClock,
       );
       unawaited(streamer.ensurePreviewTextureId());
 
@@ -1202,6 +1205,31 @@ class _PhoneBScorerScreenState extends State<PhoneBScorerScreen>
       _streamerRef = streamer;
       _previousStreamingState = streamer.streamingState;
       _streamerRef?.addListener(_onStreamerStateChanged);
+    }
+    final p2p = context.read<P2PConnectionProvider>();
+    if (_p2pRef != p2p) {
+      _p2pRef?.removeListener(_onP2pStateChanged);
+      _p2pRef = p2p;
+      _p2pRef?.addListener(_onP2pStateChanged);
+    }
+  }
+
+  void _onP2pStateChanged() {
+    if (!mounted || _p2pRef == null) return;
+    final p2p = _p2pRef!;
+    if (p2p.isSinglePhoneMode) return;
+    final status = p2p.phoneAStatus;
+    if (status == null) return;
+    if (status.minZoomLevel != null ||
+        status.maxZoomLevel != null ||
+        status.zoom != null ||
+        status.hasUltraWide != null) {
+      context.read<CameraProvider>().syncRemoteZoomCapabilities(
+        minZoom: status.minZoomLevel,
+        maxZoom: status.maxZoomLevel,
+        currentZoom: status.zoom,
+        hasUltraWide: status.hasUltraWide,
+      );
     }
   }
 
@@ -1250,6 +1278,8 @@ class _PhoneBScorerScreenState extends State<PhoneBScorerScreen>
     _scoreBroadcastDebounce?.cancel();
     _streamerRef?.removeListener(_onStreamerStateChanged);
     _streamerRef = null;
+    _p2pRef?.removeListener(_onP2pStateChanged);
+    _p2pRef = null;
     _streamTimeoutTimer?.cancel();
     _streamTimeoutTimer = null;
     WakelockService.disable();
@@ -1743,8 +1773,12 @@ class _PhoneBScorerScreenState extends State<PhoneBScorerScreen>
           isPortrait ? _isControlsHidden : _isLandscapeFullScreenPreview,
       recordingType: camera.recordingType,
       currentZoom: camera.settings.zoom,
-      showUltraWideZoom:
-          !p2p.isSinglePhoneMode || camera.settings.minZoomLevel < 1.0,
+      ultraWideZoom: camera.settings.minZoomLevel < 1.0
+          ? camera.settings.minZoomLevel
+          : 0.5,
+      showUltraWideZoom: !p2p.isSinglePhoneMode
+          ? (p2p.phoneAStatus?.hasUltraWide ?? camera.settings.hasUltraWide)
+          : (camera.settings.hasUltraWide || camera.settings.minZoomLevel < 1.0),
       showTeleZoom:
           !p2p.isSinglePhoneMode || camera.settings.maxZoomLevel >= 2.0,
       isOutdoor: isOutdoor,
@@ -2194,6 +2228,7 @@ class _PhoneBScorerScreenState extends State<PhoneBScorerScreen>
                                 showServeIndicator: streamer.showServeIndicator,
                                 activeSpecialEvent: match.activeSpecialEvent,
                                 matchDuration: match.matchDuration,
+                                showMatchClock: match.shouldShowScoreboardClock,
                                 useThreeLetterAcronyms:
                                     streamer.useThreeLetterAcronyms,
                                 topOffset: topOffset,

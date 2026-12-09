@@ -73,6 +73,28 @@ void main() {
       expect(cameraProvider.settings.zoom, cameraProvider.settings.minZoomLevel);
     });
 
+    test('Syncs remote zoom capabilities and supports ultra-wide zoom (< 1.0)', () async {
+      cameraProvider.syncRemoteZoomCapabilities(
+        minZoom: 0.6,
+        maxZoom: 8.0,
+        currentZoom: 1.0,
+      );
+      expect(cameraProvider.settings.minZoomLevel, 0.6);
+      expect(cameraProvider.settings.maxZoomLevel, 8.0);
+
+      await cameraProvider.setLens(CameraLens.ultraWide);
+      expect(cameraProvider.settings.zoom, 0.6);
+      expect(cameraProvider.settings.lens, CameraLens.ultraWide);
+
+      await cameraProvider.setZoom(2.0);
+      expect(cameraProvider.settings.zoom, 2.0);
+      expect(cameraProvider.settings.lens, CameraLens.telephoto);
+
+      await cameraProvider.setZoom(0.5);
+      expect(cameraProvider.settings.zoom, 0.6);
+      expect(cameraProvider.settings.lens, CameraLens.ultraWide);
+    });
+
     test('Sets and clamps exposure offset EV values', () async {
       await cameraProvider.setExposureOffset(1.2);
       expect(cameraProvider.settings.exposureOffset, 1.2);

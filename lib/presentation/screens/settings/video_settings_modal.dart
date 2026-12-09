@@ -153,6 +153,89 @@ class VideoSettingsModal extends StatelessWidget {
               ),
               const SizedBox(height: 16),
 
+              // SEKCJA 0A: PREDEFINIOWANE PROFILE NAGRYWANIA MECZU
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Row(
+                    children: [
+                      Icon(Icons.auto_fix_high, color: AppTheme.cyanAccent, size: 16),
+                      SizedBox(width: 6),
+                      Text(
+                        'PREDEFINIOWANE PROFILE NAGRYWANIA',
+                        style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: AppTheme.cyanAccent),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: MatchRecordingPreset.values.map((preset) {
+                      final isSelected = camera.activePreset == preset;
+                      final caps = camera.nativeCapabilities;
+                      final isSupported = preset.resolution != VideoResolution.res4k || caps.supports4k30;
+                      return InkWell(
+                        onTap: isSupported && !camera.isRecording
+                            ? () async {
+                                await camera.applyRecordingPreset(preset);
+                                _syncToPhoneA(p2p, camera);
+                              }
+                            : null,
+                        borderRadius: BorderRadius.circular(10),
+                        child: Opacity(
+                          opacity: isSupported ? 1.0 : 0.45,
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                            decoration: BoxDecoration(
+                              color: isSelected
+                                  ? AppTheme.cyanAccent.withValues(alpha: 0.18)
+                                  : AppTheme.surfaceCard,
+                              borderRadius: BorderRadius.circular(10),
+                              border: Border.all(
+                                color: isSelected ? AppTheme.cyanAccent : Colors.white12,
+                                width: isSelected ? 1.6 : 1,
+                              ),
+                            ),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Text(
+                                  preset.shortLabel,
+                                  style: TextStyle(
+                                    fontSize: 11,
+                                    fontWeight: FontWeight.bold,
+                                    color: isSelected ? AppTheme.cyanAccent : Colors.white,
+                                  ),
+                                ),
+                                const SizedBox(height: 2),
+                                Text(
+                                  preset.recordingType == RecordingType.rawCamera
+                                      ? 'Bez tablicy'
+                                      : (preset.recordingType == RecordingType.programWithScoreboard
+                                          ? 'Z wypaloną tablicą'
+                                          : 'RAW + Tablica'),
+                                  style: const TextStyle(fontSize: 9.5, color: AppTheme.textSecondary),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      );
+                    }).toList(),
+                  ),
+                  if (camera.activePreset != null) ...[
+                    const SizedBox(height: 6),
+                    Text(
+                      camera.activePreset!.description,
+                      style: const TextStyle(fontSize: 10.5, color: Colors.white70, fontStyle: FontStyle.italic),
+                    ),
+                  ],
+                ],
+              ),
+              const SizedBox(height: 18),
+
               // SEKCJA 0: WYBÓR RODZAJU NAGRYWANIA (RAW vs PROGRAM+SCOREBOARD)
               Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -522,8 +605,26 @@ class VideoSettingsModal extends StatelessWidget {
               ),
               const SizedBox(height: 8),
               Row(
-                children: CameraLens.values.map((lens) {
+                children: CameraLens.values.where((lens) {
+                  if (lens == CameraLens.ultraWide) {
+                    return !p2p.isSinglePhoneMode
+                        ? (p2p.phoneAStatus?.hasUltraWide ??
+                            settings.hasUltraWide)
+                        : (settings.hasUltraWide ||
+                            settings.minZoomLevel < 1.0);
+                  }
+                  if (lens == CameraLens.telephoto) {
+                    return !p2p.isSinglePhoneMode || settings.maxZoomLevel >= 2.0;
+                  }
+                  return true;
+                }).map((lens) {
                   final isSelected = settings.lens == lens;
+                  final ultraWideValue = settings.minZoomLevel < 1.0
+                      ? settings.minZoomLevel
+                      : 0.5;
+                  final lensLabel = lens == CameraLens.ultraWide
+                      ? '${ultraWideValue.toStringAsFixed(1)}x Ultra Wide'
+                      : lens.label;
                   return Expanded(
                     child: Padding(
                       padding: const EdgeInsets.symmetric(horizontal: 4),
@@ -545,7 +646,7 @@ class VideoSettingsModal extends StatelessWidget {
                           ),
                           child: Center(
                             child: Text(
-                              lens.label,
+                              lensLabel,
                               style: TextStyle(
                                 fontSize: 11,
                                 fontWeight: FontWeight.bold,

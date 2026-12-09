@@ -124,6 +124,7 @@ class VolleyballScoreboardState {
   final String? toastMessage;
   final ScoreboardAnchorPosition anchorPosition;
   final String matchClock;
+  final bool showMatchClock;
   final int? colorA;
   final int? colorB;
   final String? teamAShort;
@@ -146,6 +147,7 @@ class VolleyballScoreboardState {
     this.toastMessage,
     this.anchorPosition = ScoreboardAnchorPosition.topLeft,
     this.matchClock = '',
+    this.showMatchClock = false,
     this.colorA,
     this.colorB,
     this.teamAShort,
@@ -179,6 +181,7 @@ class VolleyballScoreboardState {
     String? toastMessage,
     ScoreboardAnchorPosition? anchorPosition,
     String? matchClock,
+    bool? showMatchClock,
     int? colorA,
     int? colorB,
     String? teamAShort,
@@ -201,6 +204,7 @@ class VolleyballScoreboardState {
       toastMessage: toastMessage ?? this.toastMessage,
       anchorPosition: anchorPosition ?? this.anchorPosition,
       matchClock: matchClock ?? this.matchClock,
+      showMatchClock: showMatchClock ?? this.showMatchClock,
       colorA: colorA ?? this.colorA,
       colorB: colorB ?? this.colorB,
       teamAShort: teamAShort ?? this.teamAShort,
@@ -219,6 +223,7 @@ class VolleyballScoreboardState {
     String? toastMessage,
     ScoreboardAnchorPosition anchorPosition = ScoreboardAnchorPosition.topLeft,
     String matchClock = '',
+    bool showMatchClock = false,
     bool useShortNames = false,
     ScoreboardThemeStyle style = ScoreboardThemeStyle.tvProBroadcast,
     bool isOverlayVisible = true,
@@ -250,6 +255,7 @@ class VolleyballScoreboardState {
       toastMessage: effectiveToast,
       anchorPosition: anchorPosition,
       matchClock: matchClock,
+      showMatchClock: showMatchClock,
       colorA: session.teamAColor.toARGB32(),
       colorB: session.teamBColor.toARGB32(),
       teamAShort: session.teamAShortCode,
@@ -279,6 +285,7 @@ class VolleyballScoreboardState {
     'toastMessage': toastMessage ?? eventTag ?? '',
     'anchorPosition': anchorPosition.name,
     'matchClock': matchClock,
+    'showMatchClock': showMatchClock,
     'style': style.name,
     'scoreboardStyle': style.name,
     'isOverlayVisible': isOverlayVisible,
@@ -323,6 +330,7 @@ class VolleyballScoreboardState {
       toastMessage: (map['toastMessage'] as String?)?.isNotEmpty == true ? map['toastMessage'] as String : null,
       anchorPosition: anchor,
       matchClock: map['matchClock'] as String? ?? '',
+      showMatchClock: map['showMatchClock'] as bool? ?? false,
       colorA: map['colorA'] as int?,
       colorB: map['colorB'] as int?,
       teamAShort: (map['teamAShort'] as String?)?.isNotEmpty == true ? map['teamAShort'] as String : null,
@@ -350,6 +358,7 @@ class VolleyballScoreboardState {
           toastMessage == other.toastMessage &&
           anchorPosition == other.anchorPosition &&
           matchClock == other.matchClock &&
+          showMatchClock == other.showMatchClock &&
           colorA == other.colorA &&
           colorB == other.colorB &&
           teamAShort == other.teamAShort &&
@@ -360,7 +369,7 @@ class VolleyballScoreboardState {
           scale == other.scale;
 
   @override
-  int get hashCode => Object.hash(
+  int get hashCode => Object.hashAll([
     teamA,
     teamB,
     scoreA,
@@ -373,6 +382,7 @@ class VolleyballScoreboardState {
     toastMessage,
     anchorPosition,
     matchClock,
+    showMatchClock,
     colorA,
     colorB,
     teamAShort,
@@ -381,7 +391,7 @@ class VolleyballScoreboardState {
     style,
     isOverlayVisible,
     scale,
-  );
+  ]);
 }
 
 typedef ScoreboardBurnInState = VolleyballScoreboardState;

@@ -1,11 +1,21 @@
 package com.goshawk.volleylive.volleylive
 
 import android.Manifest
+import android.content.ContentValues
+import android.content.Context
 import android.content.pm.PackageManager
 import android.graphics.ImageFormat
 import android.graphics.Rect
 import android.graphics.YuvImage
+import android.hardware.camera2.CameraCharacteristics
+import android.hardware.camera2.CameraManager
+import android.media.MediaScannerConnection
+import android.net.Uri
 import android.os.Build
+import android.os.Environment
+import android.provider.MediaStore
+import java.io.File
+import java.io.FileInputStream
 import com.goshawk.volleylive.stream.BroadcastKeepAliveService
 import com.goshawk.volleylive.stream.RootEncoderLiveStreamService
 import com.goshawk.volleylive.stream.SystemPowerHelper
@@ -27,7 +37,9 @@ class MainActivity : FlutterActivity() {
     private val LIVE_STREAM_CHANNEL = "com.goshawk.volleylive/live_stream_bridge"
     private val STREAM_EVENT_CHANNEL = "com.goshawk.volleylive/stream_events"
     private val POWER_GUARD_CHANNEL = "com.goshawk.volleylive/power_guard"
+    private val MEDIA_STORAGE_CHANNEL = "com.goshawk.volleylive/media_storage"
     private val NOTIFICATION_PERMISSION_REQ_CODE = 4103
+    private val RECORD_AUDIO_PERMISSION_REQ_CODE = 4104
 
     private val backgroundScope = CoroutineScope(Dispatchers.IO + SupervisorJob())
     private var streamService: RootEncoderLiveStreamService? = null
@@ -408,6 +420,7 @@ class MainActivity : FlutterActivity() {
                         val isPortrait = call.argument<Boolean>("isPortrait")
                         val scoreboardMap = call.argument<Map<String, Any>>("scoreboard")
 
+                        requestRecordAudioPermissionIfNeeded()
                         backgroundScope.launch {
                             scoreboardMap?.let { updateScoreboardFromMap(it) }
                             updateKeepAliveState(
@@ -453,6 +466,13 @@ class MainActivity : FlutterActivity() {
 
                     "startRecord" -> {
                         val filePath = call.argument<String>("filePath") ?: ""
+                        val width = call.argument<Int>("width")
+                        val height = call.argument<Int>("height")
+                        val fps = call.argument<Int>("fps")
+                        val bitrate = call.argument<Int>("bitrate")
+                            ?: call.argument<Int>("videoBitrate")
+                        val isPortrait = call.argument<Boolean>("isPortrait")
+                        val burnScoreboard = call.argument<Boolean>("burnScoreboard") ?: true
                         if (filePath.isEmpty()) {
                             result.error("INVALID_ARGS", "Missing filePath", null)
                             return@setMethodCallHandler
@@ -469,6 +489,12 @@ class MainActivity : FlutterActivity() {
                             )
                             streamService?.startRecord(
                                 filePath = filePath,
+                                width = width,
+                                height = height,
+                                fps = fps,
+                                bitrate = bitrate,
+                                isPortrait = isPortrait,
+                                burnScoreboard = burnScoreboard,
                                 onSuccess = {
                                     runOnUiThread { result.success(true) }
                                 },
@@ -647,12 +673,45 @@ class MainActivity : FlutterActivity() {
                     }
 
                     "setZoom" -> {
-                        val zoom = (call.argument<Number>("zoom")?.toFloat() ?: 1.0f).coerceIn(1.0f, 8.0f)
+                        val zoom = (call.argument<Number>("zoom")?.toFloat() ?: 1.0f).coerceIn(0.4f, 10.0f)
                         backgroundScope.launch {
                             streamService?.setZoom(zoom)
                             runOnUiThread {
                                 result.success(true)
                             }
+                        }
+                    }
+
+                    "getZoomRange" -> {
+                        val range = streamService?.getZoomRange()
+                        if (range != null) {
+                            result.success(
+                                mapOf(
+                                    "min" to range.first.toDouble(),
+                                    "max" to range.second.toDouble()
+                                )
+                            )
+                        } else {
+                            result.success(null)
+                        }
+                    }
+
+                    "getCameraZoomCapabilities" -> {
+                        backgroundScope.launch {
+                            val caps = queryCameraZoomCapabilities()
+                            runOnUiThread { result.success(caps) }
+                        }
+                    }
+
+                    "switchCameraById" -> {
+                        val cameraId = call.argument<String>("cameraId")
+                        if (cameraId != null && cameraId.isNotEmpty()) {
+                            backgroundScope.launch {
+                                streamService?.switchCameraById(cameraId)
+                                runOnUiThread { result.success(true) }
+                            }
+                        } else {
+                            result.success(false)
                         }
                     }
 
@@ -663,6 +722,63 @@ class MainActivity : FlutterActivity() {
                             runOnUiThread {
                                 result.success(true)
                             }
+                        }
+                    }
+
+                    "setVideoStabilization" -> {
+                        val enabled = call.argument<Boolean>("enabled") ?: true
+                        backgroundScope.launch {
+                            streamService?.setVideoStabilization(enabled)
+                            runOnUiThread { result.success(true) }
+                        }
+                    }
+
+                    "setExposureCompensation" -> {
+                        val steps = call.argument<Int>("steps") ?: 0
+                        backgroundScope.launch {
+                            streamService?.setExposureCompensation(steps)
+                            runOnUiThread { result.success(true) }
+                        }
+                    }
+
+                    "setExposureLock" -> {
+                        val locked = call.argument<Boolean>("locked") ?: false
+                        backgroundScope.launch {
+                            streamService?.setExposureLock(locked)
+                            runOnUiThread { result.success(true) }
+                        }
+                    }
+
+                    "setFocusLock" -> {
+                        val locked = call.argument<Boolean>("locked") ?: false
+                        backgroundScope.launch {
+                            streamService?.setFocusLock(locked)
+                            runOnUiThread { result.success(true) }
+                        }
+                    }
+
+                    "applyNativeCameraSettings" -> {
+                        val stabilizationEnabled = call.argument<Boolean>("stabilizationEnabled")
+                        val exposureSteps = call.argument<Int>("exposureSteps")
+                        val exposureLocked = call.argument<Boolean>("exposureLocked")
+                        val focusLocked = call.argument<Boolean>("focusLocked")
+                        val zoom = call.argument<Number>("zoom")?.toFloat()
+                        backgroundScope.launch {
+                            streamService?.applyNativeCameraSettings(
+                                stabilizationEnabled = stabilizationEnabled,
+                                exposureSteps = exposureSteps,
+                                exposureLocked = exposureLocked,
+                                focusLocked = focusLocked,
+                                zoom = zoom
+                            )
+                            runOnUiThread { result.success(true) }
+                        }
+                    }
+
+                    "getNativeCameraCapabilities" -> {
+                        backgroundScope.launch {
+                            val caps = queryNativeCameraCapabilities()
+                            runOnUiThread { result.success(caps) }
                         }
                     }
 
@@ -729,6 +845,81 @@ class MainActivity : FlutterActivity() {
                     else -> result.notImplemented()
                 }
             }
+
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, MEDIA_STORAGE_CHANNEL)
+            .setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "saveVideoToMediaStore" -> {
+                        val sourcePath = call.argument<String>("sourcePath") ?: ""
+                        val relativePath = call.argument<String>("relativePath") ?: "Movies/CameraMobile4Sport/mecze"
+                        val displayName = call.argument<String>("displayName") ?: File(sourcePath).name
+                        val deleteSource = call.argument<Boolean>("deleteSource") ?: true
+                        if (sourcePath.isEmpty() || !File(sourcePath).exists()) {
+                            result.error("SOURCE_MISSING", "Source video file does not exist: $sourcePath", null)
+                            return@setMethodCallHandler
+                        }
+                        backgroundScope.launch {
+                            try {
+                                val saved = saveVideoToPublicMediaStore(
+                                    sourceFile = File(sourcePath),
+                                    relativePath = relativePath,
+                                    displayName = displayName,
+                                    deleteSource = deleteSource
+                                )
+                                runOnUiThread { result.success(saved) }
+                            } catch (e: Exception) {
+                                android.util.Log.e("MainActivity", "saveVideoToMediaStore failed: ${e.message}", e)
+                                runOnUiThread { result.error("MEDIA_STORE_ERROR", e.message, null) }
+                            }
+                        }
+                    }
+
+                    "moveMediaStoreVideo" -> {
+                        val uriStr = call.argument<String>("uri") ?: ""
+                        val targetRelativePath = call.argument<String>("targetRelativePath") ?: "Movies/CameraMobile4Sport/mecze"
+                        val displayName = call.argument<String>("displayName") ?: ""
+                        if (uriStr.isEmpty()) {
+                            result.error("INVALID_ARGS", "Missing uri", null)
+                            return@setMethodCallHandler
+                        }
+                        backgroundScope.launch {
+                            try {
+                                val moved = movePublicMediaStoreVideo(uriStr, targetRelativePath, displayName)
+                                runOnUiThread { result.success(moved) }
+                            } catch (e: Exception) {
+                                android.util.Log.e("MainActivity", "moveMediaStoreVideo failed: ${e.message}", e)
+                                runOnUiThread { result.error("MEDIA_STORE_MOVE_ERROR", e.message, null) }
+                            }
+                        }
+                    }
+
+                    "deleteMediaStoreUri" -> {
+                        val uriStr = call.argument<String>("uri") ?: ""
+                        if (uriStr.isEmpty()) {
+                            result.success(false)
+                            return@setMethodCallHandler
+                        }
+                        backgroundScope.launch {
+                            try {
+                                val deleted = contentResolver.delete(Uri.parse(uriStr), null, null) > 0
+                                runOnUiThread { result.success(deleted) }
+                            } catch (e: Exception) {
+                                runOnUiThread { result.success(false) }
+                            }
+                        }
+                    }
+
+                    else -> result.notImplemented()
+                }
+            }
+    }
+
+    private fun requestRecordAudioPermissionIfNeeded() {
+        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            try {
+                requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), RECORD_AUDIO_PERMISSION_REQ_CODE)
+            } catch (_: Exception) {}
+        }
     }
 
     private fun requestNotificationPermissionIfNeeded() {
@@ -908,6 +1099,7 @@ class MainActivity : FlutterActivity() {
             toastMessage = toast,
             anchorPosition = (map["anchorPosition"] as? String) ?: "topLeft",
             matchClock = (map["matchClock"] as? String) ?: "",
+            showMatchClock = (map["showMatchClock"] as? Boolean) ?: false,
             colorA = colorA,
             colorB = colorB,
             teamAShort = teamAShort,
@@ -916,6 +1108,290 @@ class MainActivity : FlutterActivity() {
             style = style
         )
         streamService?.updateScoreboard(data)
+    }
+
+    private fun queryNativeCameraCapabilities(): Map<String, Any?> {
+        val base = queryCameraZoomCapabilities().toMutableMap()
+        var supportsVideoStabilization = false
+        var supportsOpticalStabilization = false
+        var minExposureOffset = -2.0
+        var maxExposureOffset = 2.0
+        var exposureStep = 0.1
+        var supports1080p60 = false
+        var supports4k30 = false
+        var supports4k60 = false
+
+        try {
+            val manager = getSystemService(Context.CAMERA_SERVICE) as CameraManager
+            for (id in manager.cameraIdList) {
+                val chars = manager.getCameraCharacteristics(id)
+                val facing = chars.get(CameraCharacteristics.LENS_FACING)
+                if (facing != CameraCharacteristics.LENS_FACING_BACK) continue
+
+                val eisModes = chars.get(CameraCharacteristics.CONTROL_AVAILABLE_VIDEO_STABILIZATION_MODES)
+                if (eisModes != null && eisModes.any { it != android.hardware.camera2.CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE_OFF }) {
+                    supportsVideoStabilization = true
+                }
+                val oisModes = chars.get(CameraCharacteristics.LENS_INFO_AVAILABLE_OPTICAL_STABILIZATION)
+                if (oisModes != null && oisModes.any { it != android.hardware.camera2.CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE_OFF }) {
+                    supportsOpticalStabilization = true
+                }
+
+                val aeRange = chars.get(CameraCharacteristics.CONTROL_AE_COMPENSATION_RANGE)
+                val aeStep = chars.get(CameraCharacteristics.CONTROL_AE_COMPENSATION_STEP)
+                if (aeRange != null && aeStep != null) {
+                    val stepVal = aeStep.toDouble().let { if (it > 0.0) it else 0.1 }
+                    exposureStep = stepVal
+                    minExposureOffset = aeRange.lower * stepVal
+                    maxExposureOffset = aeRange.upper * stepVal
+                }
+
+                val streamMap = chars.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP)
+                if (streamMap != null) {
+                    val sizes = streamMap.getOutputSizes(android.media.MediaRecorder::class.java)
+                    if (sizes != null) {
+                        for (sz in sizes) {
+                            val minDurationNs = streamMap.getOutputMinFrameDuration(
+                                android.media.MediaRecorder::class.java,
+                                sz
+                            )
+                            val maxFps = if (minDurationNs > 0L) (1_000_000_000.0 / minDurationNs) else 30.0
+                            if (sz.width >= 1920 && sz.height >= 1080 && maxFps >= 55.0) {
+                                supports1080p60 = true
+                            }
+                            if (sz.width >= 3840 && sz.height >= 2160) {
+                                supports4k30 = true
+                                if (maxFps >= 55.0) {
+                                    supports4k60 = true
+                                }
+                            }
+                        }
+                    }
+                }
+                break
+            }
+        } catch (_: Exception) {}
+
+        base["supportsVideoStabilization"] = supportsVideoStabilization
+        base["supportsOpticalStabilization"] = supportsOpticalStabilization
+        base["minExposureOffset"] = minExposureOffset
+        base["maxExposureOffset"] = maxExposureOffset
+        base["exposureStep"] = exposureStep
+        base["supports1080p60"] = supports1080p60
+        base["supports4k30"] = supports4k30
+        base["supports4k60"] = supports4k60
+        return base
+    }
+
+    private fun queryCameraZoomCapabilities(): Map<String, Any?> {
+        var minZoom = 1.0
+        var maxZoom = 8.0
+        var hasUltraWide = false
+        var ultraWideCameraId: String? = null
+        var standardCameraId: String? = null
+
+        try {
+            val manager = getSystemService(Context.CAMERA_SERVICE) as CameraManager
+            for (id in manager.cameraIdList) {
+                val chars = manager.getCameraCharacteristics(id)
+                val facing = chars.get(CameraCharacteristics.LENS_FACING)
+                if (facing != CameraCharacteristics.LENS_FACING_BACK) continue
+
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    val range = chars.get(CameraCharacteristics.CONTROL_ZOOM_RATIO_RANGE)
+                    if (range != null) {
+                        minZoom = range.lower.toDouble()
+                        maxZoom = range.upper.toDouble()
+                        if (range.lower < 1.0f) {
+                            hasUltraWide = true
+                        }
+                    }
+                }
+                if (maxZoom <= 1.0) {
+                    val digitalMax = chars.get(CameraCharacteristics.SCALER_AVAILABLE_MAX_DIGITAL_ZOOM)
+                    if (digitalMax != null && digitalMax > 1.0f) {
+                        maxZoom = digitalMax.toDouble()
+                    }
+                }
+                break
+            }
+        } catch (_: Exception) {
+        }
+
+        return mapOf(
+            "minZoom" to minZoom,
+            "maxZoom" to maxZoom,
+            "hasUltraWide" to hasUltraWide,
+            "ultraWideCameraId" to ultraWideCameraId,
+            "standardCameraId" to standardCameraId
+        )
+    }
+
+    private fun normalizeMediaRelativePath(raw: String): String {
+        var clean = raw.trim().replace('\\', '/')
+        while (clean.startsWith("/")) clean = clean.substring(1)
+        while (clean.endsWith("/")) clean = clean.substring(0, clean.length - 1)
+        if (clean.isEmpty()) return "Movies/CameraMobile4Sport/mecze"
+        if (!clean.startsWith("Movies/") && !clean.startsWith("DCIM/")) {
+            clean = "Movies/$clean"
+        }
+        return clean
+    }
+
+    private fun saveVideoToPublicMediaStore(
+        sourceFile: File,
+        relativePath: String,
+        displayName: String,
+        deleteSource: Boolean
+    ): Map<String, Any?> {
+        val cleanRelPath = normalizeMediaRelativePath(relativePath)
+        val safeName = if (displayName.endsWith(".mp4", ignoreCase = true)) displayName else "$displayName.mp4"
+        val fileSize = sourceFile.length()
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val values = ContentValues().apply {
+                put(MediaStore.Video.Media.DISPLAY_NAME, safeName)
+                put(MediaStore.Video.Media.MIME_TYPE, "video/mp4")
+                put(MediaStore.Video.Media.RELATIVE_PATH, cleanRelPath)
+                put(MediaStore.Video.Media.IS_PENDING, 1)
+            }
+            val collection = MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+            val itemUri = contentResolver.insert(collection, values)
+                ?: throw IllegalStateException("MediaStore.insert zwrócił null dla $cleanRelPath/$safeName")
+
+            try {
+                contentResolver.openOutputStream(itemUri)?.use { outStream ->
+                    FileInputStream(sourceFile).use { inStream ->
+                        inStream.copyTo(outStream, bufferSize = 64 * 1024)
+                    }
+                    outStream.flush()
+                } ?: throw IllegalStateException("Nie udało się otworzyć strumienia zapisu MediaStore")
+
+                val publishValues = ContentValues().apply {
+                    put(MediaStore.Video.Media.IS_PENDING, 0)
+                }
+                contentResolver.update(itemUri, publishValues, null, null)
+            } catch (e: Exception) {
+                try {
+                    contentResolver.delete(itemUri, null, null)
+                } catch (_: Exception) {}
+                throw e
+            }
+
+            var resolvedPath = "/storage/emulated/0/$cleanRelPath/$safeName"
+            try {
+                contentResolver.query(
+                    itemUri,
+                    arrayOf(MediaStore.Video.Media.DATA),
+                    null,
+                    null,
+                    null
+                )?.use { cursor ->
+                    if (cursor.moveToFirst()) {
+                        val idx = cursor.getColumnIndex(MediaStore.Video.Media.DATA)
+                        if (idx >= 0) {
+                            val dataPath = cursor.getString(idx)
+                            if (!dataPath.isNullOrBlank()) {
+                                resolvedPath = dataPath
+                            }
+                        }
+                    }
+                }
+            } catch (_: Exception) {}
+
+            if (deleteSource) {
+                try {
+                    sourceFile.delete()
+                } catch (_: Exception) {}
+            }
+
+            return mapOf(
+                "uri" to itemUri.toString(),
+                "filePath" to resolvedPath,
+                "relativePath" to "$cleanRelPath/$safeName",
+                "fileSizeBytes" to fileSize
+            )
+        } else {
+            val moviesRoot = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MOVIES)
+            val subPart = if (cleanRelPath.startsWith("Movies/")) {
+                cleanRelPath.removePrefix("Movies/")
+            } else {
+                cleanRelPath
+            }
+            val targetDir = if (subPart.isNotEmpty()) File(moviesRoot, subPart) else moviesRoot
+            if (!targetDir.exists()) {
+                targetDir.mkdirs()
+            }
+            val destFile = File(targetDir, safeName)
+            sourceFile.copyTo(destFile, overwrite = true)
+            if (deleteSource) {
+                try {
+                    sourceFile.delete()
+                } catch (_: Exception) {}
+            }
+            MediaScannerConnection.scanFile(
+                applicationContext,
+                arrayOf(destFile.absolutePath),
+                arrayOf("video/mp4"),
+                null
+            )
+            return mapOf(
+                "uri" to Uri.fromFile(destFile).toString(),
+                "filePath" to destFile.absolutePath,
+                "relativePath" to "$cleanRelPath/$safeName",
+                "fileSizeBytes" to destFile.length()
+            )
+        }
+    }
+
+    private fun movePublicMediaStoreVideo(
+        uriStr: String,
+        targetRelativePath: String,
+        displayName: String
+    ): Map<String, Any?> {
+        val cleanRelPath = normalizeMediaRelativePath(targetRelativePath)
+        val uri = Uri.parse(uriStr)
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && uri.scheme == "content") {
+            val updateValues = ContentValues().apply {
+                put(MediaStore.Video.Media.RELATIVE_PATH, cleanRelPath)
+                if (displayName.isNotEmpty()) {
+                    put(MediaStore.Video.Media.DISPLAY_NAME, displayName)
+                }
+            }
+            val updated = contentResolver.update(uri, updateValues, null, null)
+            if (updated <= 0) {
+                throw IllegalStateException("Nie udało się przenieść pliku w MediaStore do $cleanRelPath")
+            }
+            var resolvedPath = "/storage/emulated/0/$cleanRelPath/$displayName"
+            try {
+                contentResolver.query(uri, arrayOf(MediaStore.Video.Media.DATA), null, null, null)?.use { c ->
+                    if (c.moveToFirst()) {
+                        val idx = c.getColumnIndex(MediaStore.Video.Media.DATA)
+                        if (idx >= 0) {
+                            val p = c.getString(idx)
+                            if (!p.isNullOrBlank()) resolvedPath = p
+                        }
+                    }
+                }
+            } catch (_: Exception) {}
+            return mapOf(
+                "uri" to uriStr,
+                "filePath" to resolvedPath,
+                "relativePath" to "$cleanRelPath/$displayName"
+            )
+        } else {
+            val srcFile = File(uri.path ?: "")
+            if (!srcFile.exists()) {
+                throw IllegalStateException("Plik źródłowy nie istnieje: $uriStr")
+            }
+            return saveVideoToPublicMediaStore(
+                sourceFile = srcFile,
+                relativePath = cleanRelPath,
+                displayName = displayName.ifEmpty { srcFile.name },
+                deleteSource = true
+            )
+        }
     }
 
     override fun onDestroy() {

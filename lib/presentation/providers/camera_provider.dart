@@ -49,6 +49,8 @@ class CameraProvider extends ChangeNotifier {
   CameraDescription? _currentCameraDesc;
   bool _isTorchOn = false;
   RecordingType? _activeRecordingType;
+  MatchRecordingPreset? _activePreset = MatchRecordingPreset.matchProgramFhd60;
+  NativeCameraCapabilities _nativeCapabilities = const NativeCameraCapabilities();
   String? _recordingOverrideError;
   StreamSubscription? _scoreEventsSub;
 
@@ -77,8 +79,10 @@ class CameraProvider extends ChangeNotifier {
     _initListeners(enableAudioSim: shouldEnableAudioSim);
     if (!Platform.environment.containsKey('FLUTTER_TEST')) {
       _startDeviceHealthMonitoring();
+      unawaited(refreshNativeCapabilities());
     }
     _loadSavedStorageFolder();
+    _loadSavedRecordingPreset();
     _recordingService.storageService.ensureInitialDirectoriesCreated();
   }
 
@@ -97,13 +101,56 @@ class CameraProvider extends ChangeNotifier {
 
   RecordingType get recordingType => _recordingType;
   RecordingType? get activeRecordingType => _activeRecordingType;
+  MatchRecordingPreset? get activePreset => _activePreset;
+  NativeCameraCapabilities get nativeCapabilities => _nativeCapabilities;
 
   void setRecordingType(RecordingType type) {
     if (isRecording) return;
     if (_recordingType != type) {
       _recordingType = type;
+      _activePreset = null;
       notifyListeners();
+      _persistRecordingPresetAndType();
     }
+  }
+
+  Future<void> applyRecordingPreset(MatchRecordingPreset preset) async {
+    if (isRecording) return;
+    _activePreset = preset;
+    _recordingType = preset.recordingType;
+    _settings = _settings.copyWith(
+      resolution: preset.resolution,
+      fps: preset.fps,
+      bitrateMbps: preset.bitrateMbps,
+      isStabilizationEnabled: preset.stabilizationEnabled,
+    );
+    final nativeBridge = NativeStreamBurnerBridge();
+    if (nativeBridge.isStreaming || nativeBridge.isRecording) {
+      unawaited(nativeBridge.setVideoStabilization(preset.stabilizationEnabled));
+    }
+    notifyListeners();
+    await _persistRecordingPresetAndType();
+  }
+
+  Future<void> refreshNativeCapabilities() async {
+    final map = await NativeStreamBurnerBridge().getNativeCameraCapabilities();
+    if (map == null) return;
+    final caps = NativeCameraCapabilities.fromMap(map);
+    _nativeCapabilities = caps;
+    _settings = _settings.copyWith(
+      minZoomLevel: caps.minZoom,
+      maxZoomLevel: caps.maxZoom,
+      hasUltraWide: caps.hasUltraWide,
+      minExposureOffset: caps.minExposureOffset,
+      maxExposureOffset: caps.maxExposureOffset,
+      exposureStep: caps.exposureStep,
+      zoom: _settings.zoom.clamp(caps.minZoom, caps.maxZoom),
+      exposureOffset: _settings.exposureOffset.clamp(
+        caps.minExposureOffset,
+        caps.maxExposureOffset,
+      ),
+    );
+    notifyListeners();
   }
 
   MatchSession? _currentSession;
@@ -343,9 +390,25 @@ class CameraProvider extends ChangeNotifier {
         // Niektóre platformy mogą nie obsługiwać odczytu limitów
       }
 
+      var hasUltraWide = minZoom < 1.0;
+      try {
+        final caps = await NativeStreamBurnerBridge()
+            .getCameraZoomCapabilities();
+        if (caps != null) {
+          if (caps.minZoom < minZoom) {
+            minZoom = caps.minZoom;
+          }
+          if (caps.maxZoom > maxZoom) {
+            maxZoom = caps.maxZoom;
+          }
+          hasUltraWide = caps.hasUltraWide || minZoom < 1.0;
+        }
+      } catch (_) {}
+
       _settings = _settings.copyWith(
         minZoomLevel: minZoom,
         maxZoomLevel: maxZoom,
+        hasUltraWide: hasUltraWide,
         minExposureOffset: minExp,
         maxExposureOffset: maxExp,
         exposureStep: expStep,
@@ -419,7 +482,7 @@ class CameraProvider extends ChangeNotifier {
         imageFormatGroup: ImageFormatGroup.nv21,
       );
       await controller.initialize();
-      if (_settings.zoom > 1.0) {
+      if ((_settings.zoom - 1.0).abs() > 0.01) {
         try {
           await controller.setZoomLevel(_settings.zoom);
         } catch (_) {}
@@ -733,6 +796,19 @@ class CameraProvider extends ChangeNotifier {
       }
       notifyListeners();
       _activeRecordingType = typeToRecord;
+      if (isNativeActive) {
+        final step = _settings.exposureStep > 0 ? _settings.exposureStep : 0.1;
+        final expSteps = (_settings.exposureOffset / step).round();
+        unawaited(
+          nativeBridge.applyNativeCameraSettings(
+            stabilizationEnabled: _settings.isStabilizationEnabled,
+            exposureSteps: expSteps,
+            exposureLocked: _settings.isExposureLocked,
+            focusLocked: _settings.isFocusLocked,
+            zoom: _settings.zoom,
+          ),
+        );
+      }
       await _recordingService.startMasterRecording(
         cameraController: (isSimulation || isNativeActive) ? null : _cameraController,
         nativeStreamBridge: isNativeActive ? nativeBridge : null,
@@ -824,9 +900,44 @@ class CameraProvider extends ChangeNotifier {
     } catch (_) {}
   }
 
-  Future<void> setZoom(double zoom) async {
-    final clamped = zoom.clamp(_settings.minZoomLevel, _settings.maxZoomLevel);
-    _settings = _settings.copyWith(zoom: clamped);
+  static CameraLens _lensForZoom(double zoom) {
+    if (zoom < 0.85) return CameraLens.ultraWide;
+    if (zoom < 1.5) return CameraLens.wide;
+    return CameraLens.telephoto;
+  }
+
+  /// Synchronizuje zakres i poziom zoomu z Phone A na smartfonie reżyserskim (Phone B).
+  void syncRemoteZoomCapabilities({
+    double? minZoom,
+    double? maxZoom,
+    double? currentZoom,
+    bool? hasUltraWide,
+  }) {
+    final nextMin = minZoom ?? _settings.minZoomLevel;
+    final nextMax = (maxZoom != null && maxZoom >= nextMin)
+        ? maxZoom
+        : _settings.maxZoomLevel.clamp(nextMin, 20.0);
+    final nextHasUltraWide = hasUltraWide ?? _settings.hasUltraWide;
+    final nextZoom = (currentZoom ?? _settings.zoom).clamp(nextMin, nextMax);
+    final nextLens = _lensForZoom(nextZoom);
+    if ((nextMin - _settings.minZoomLevel).abs() < 0.001 &&
+        (nextMax - _settings.maxZoomLevel).abs() < 0.001 &&
+        (nextZoom - _settings.zoom).abs() < 0.001 &&
+        nextHasUltraWide == _settings.hasUltraWide &&
+        nextLens == _settings.lens) {
+      return;
+    }
+    _settings = _settings.copyWith(
+      minZoomLevel: nextMin,
+      maxZoomLevel: nextMax,
+      hasUltraWide: nextHasUltraWide,
+      zoom: nextZoom,
+      lens: nextLens,
+    );
+    notifyListeners();
+  }
+
+  Future<void> _applyHardwareZoom(double clamped) async {
     final nativeBridge = NativeStreamBurnerBridge();
     if (nativeBridge.isStreaming || nativeBridge.isRecording) {
       unawaited(nativeBridge.setZoom(clamped));
@@ -835,12 +946,23 @@ class CameraProvider extends ChangeNotifier {
         await _cameraController!.setZoomLevel(clamped);
       } catch (_) {}
     }
+  }
+
+  Future<void> setZoom(double zoom) async {
+    final clamped = zoom.clamp(_settings.minZoomLevel, _settings.maxZoomLevel);
+    _settings = _settings.copyWith(
+      zoom: clamped,
+      lens: _lensForZoom(clamped),
+    );
+    await _applyHardwareZoom(clamped);
     notifyListeners();
   }
 
   Future<void> setLens(CameraLens lens) async {
-    _settings = _settings.copyWith(lens: lens);
-    await setZoom(lens.zoomRatio);
+    final targetZoom = lens == CameraLens.ultraWide && _settings.minZoomLevel < 1.0
+        ? _settings.minZoomLevel
+        : lens.zoomRatio;
+    await setZoom(targetZoom);
   }
 
   Future<void> setExposureOffset(double offset) async {
@@ -849,7 +971,11 @@ class CameraProvider extends ChangeNotifier {
       _settings.maxExposureOffset,
     );
     _settings = _settings.copyWith(exposureOffset: clamped);
-    if (_cameraController != null && _cameraController!.value.isInitialized) {
+    final nativeBridge = NativeStreamBurnerBridge();
+    if (nativeBridge.isStreaming || nativeBridge.isRecording) {
+      final step = _settings.exposureStep > 0 ? _settings.exposureStep : 0.1;
+      unawaited(nativeBridge.setExposureCompensation((clamped / step).round()));
+    } else if (_cameraController != null && _cameraController!.value.isInitialized) {
       try {
         await _cameraController!.setExposureOffset(clamped);
       } catch (_) {}
@@ -875,7 +1001,10 @@ class CameraProvider extends ChangeNotifier {
   Future<void> toggleExposureLock() async {
     final nextState = !_settings.isExposureLocked;
     _settings = _settings.copyWith(isExposureLocked: nextState);
-    if (_cameraController != null && _cameraController!.value.isInitialized) {
+    final nativeBridge = NativeStreamBurnerBridge();
+    if (nativeBridge.isStreaming || nativeBridge.isRecording) {
+      unawaited(nativeBridge.setExposureLock(nextState));
+    } else if (_cameraController != null && _cameraController!.value.isInitialized) {
       try {
         await _cameraController!.setExposureMode(
           nextState ? ExposureMode.locked : ExposureMode.auto,
@@ -888,7 +1017,10 @@ class CameraProvider extends ChangeNotifier {
   Future<void> toggleFocusLock() async {
     final nextState = !_settings.isFocusLocked;
     _settings = _settings.copyWith(isFocusLocked: nextState);
-    if (_cameraController != null && _cameraController!.value.isInitialized) {
+    final nativeBridge = NativeStreamBurnerBridge();
+    if (nativeBridge.isStreaming || nativeBridge.isRecording) {
+      unawaited(nativeBridge.setFocusLock(nextState));
+    } else if (_cameraController != null && _cameraController!.value.isInitialized) {
       try {
         await _cameraController!.setFocusMode(
           nextState ? FocusMode.locked : FocusMode.auto,
@@ -907,7 +1039,16 @@ class CameraProvider extends ChangeNotifier {
       clearFocusPoint: true,
       clearExposurePoint: true,
     );
-    if (_cameraController != null && _cameraController!.value.isInitialized) {
+    final nativeBridge = NativeStreamBurnerBridge();
+    if (nativeBridge.isStreaming || nativeBridge.isRecording) {
+      unawaited(
+        nativeBridge.applyNativeCameraSettings(
+          exposureSteps: 0,
+          exposureLocked: false,
+          focusLocked: false,
+        ),
+      );
+    } else if (_cameraController != null && _cameraController!.value.isInitialized) {
       try {
         await _cameraController!.setFocusMode(FocusMode.auto);
         await _cameraController!.setExposureMode(ExposureMode.auto);
@@ -934,24 +1075,33 @@ class CameraProvider extends ChangeNotifier {
   }
 
   void setResolution(VideoResolution resolution) {
+    _activePreset = null;
     _settings = _settings.copyWith(resolution: resolution);
     notifyListeners();
   }
 
   void setFps(VideoFps fps) {
+    _activePreset = null;
     _settings = _settings.copyWith(fps: fps);
     notifyListeners();
   }
 
   void setBitrate(double bitrateMbps) {
+    _activePreset = null;
     _settings = _settings.copyWith(bitrateMbps: bitrateMbps);
     notifyListeners();
   }
 
   void toggleStabilization() {
+    _activePreset = null;
+    final next = !_settings.isStabilizationEnabled;
     _settings = _settings.copyWith(
-      isStabilizationEnabled: !_settings.isStabilizationEnabled,
+      isStabilizationEnabled: next,
     );
+    final nativeBridge = NativeStreamBurnerBridge();
+    if (nativeBridge.isStreaming || nativeBridge.isRecording) {
+      unawaited(nativeBridge.setVideoStabilization(next));
+    }
     notifyListeners();
   }
 
@@ -1027,18 +1177,16 @@ class CameraProvider extends ChangeNotifier {
 
     final nativeBridge = NativeStreamBurnerBridge();
     if (nativeBridge.isStreaming || nativeBridge.isRecording) {
-      unawaited(nativeBridge.setZoom(_settings.zoom));
       if (torchOn != null && torchOn != _isTorchOn) {
         _isTorchOn = torchOn;
         unawaited(nativeBridge.setTorch(torchOn));
       }
     }
 
+    await _applyHardwareZoom(_settings.zoom);
+
     final controller = _cameraController;
     if (controller != null && controller.value.isInitialized) {
-      try {
-        await controller.setZoomLevel(_settings.zoom);
-      } catch (_) {}
       try {
         await controller.setExposureOffset(_settings.exposureOffset);
       } catch (_) {}
@@ -1109,6 +1257,49 @@ class CameraProvider extends ChangeNotifier {
           storageFolder: VideoStorageService.sanitizeFolderName(savedFolder),
         );
         notifyListeners();
+      }
+    } catch (_) {}
+  }
+
+  Future<void> _persistRecordingPresetAndType() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString('volleylive_recording_type', _recordingType.name);
+      if (_activePreset != null) {
+        await prefs.setString('volleylive_recording_preset', _activePreset!.id);
+      } else {
+        await prefs.remove('volleylive_recording_preset');
+      }
+    } catch (_) {}
+  }
+
+  Future<void> _loadSavedRecordingPreset() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final presetId = prefs.getString('volleylive_recording_preset');
+      if (presetId != null) {
+        final found = MatchRecordingPreset.values.where((p) => p.id == presetId);
+        if (found.isNotEmpty) {
+          final preset = found.first;
+          _activePreset = preset;
+          _recordingType = preset.recordingType;
+          _settings = _settings.copyWith(
+            resolution: preset.resolution,
+            fps: preset.fps,
+            bitrateMbps: preset.bitrateMbps,
+            isStabilizationEnabled: preset.stabilizationEnabled,
+          );
+          notifyListeners();
+          return;
+        }
+      }
+      final typeName = prefs.getString('volleylive_recording_type');
+      if (typeName != null) {
+        final foundType = RecordingType.values.where((t) => t.name == typeName);
+        if (foundType.isNotEmpty) {
+          _recordingType = foundType.first;
+          notifyListeners();
+        }
       }
     } catch (_) {}
   }

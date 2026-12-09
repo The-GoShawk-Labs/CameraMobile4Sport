@@ -290,6 +290,7 @@ class StreamerProvider extends ChangeNotifier {
       session,
       anchorPosition: _config.anchorPosition,
       matchClock: _lastMatchClock,
+      showMatchClock: _showMatchClock,
       useShortNames: _useThreeLetterAcronyms,
       style: _scoreboardStyle,
       isOverlayVisible: _isOverlayVisible,
@@ -377,6 +378,8 @@ class StreamerProvider extends ChangeNotifier {
     Stream<MatchSession>? sessionStream,
     Stream<String>? matchClockStream,
     String? initialMatchClock,
+    bool initialShowMatchClock = false,
+    bool Function()? isMatchClockVisible,
   }) {
     if (currentSession != null) {
       _currentSession = currentSession;
@@ -384,13 +387,20 @@ class StreamerProvider extends ChangeNotifier {
     if (initialMatchClock != null && initialMatchClock.isNotEmpty) {
       _lastMatchClock = initialMatchClock;
     }
+    _showMatchClock = initialShowMatchClock;
     _matchClockSub?.cancel();
     if (matchClockStream != null) {
       _matchClockSub = matchClockStream.listen((clockText) {
         if (clockText.isNotEmpty) {
           _lastMatchClock = clockText;
+          final showClock = isMatchClockVisible?.call() ?? (clockText != '00:00');
+          _showMatchClock = showClock;
           if (_currentSession != null) {
-            updateMatchSession(_currentSession!, matchClock: clockText);
+            updateMatchSession(
+              _currentSession!,
+              matchClock: clockText,
+              showMatchClock: showClock,
+            );
           }
         }
       });
@@ -415,6 +425,7 @@ class StreamerProvider extends ChangeNotifier {
             _currentSession!,
             anchorPosition: _config.anchorPosition,
             matchClock: _lastMatchClock,
+            showMatchClock: _showMatchClock,
             useShortNames: _useThreeLetterAcronyms,
             style: _scoreboardStyle,
           );
@@ -431,6 +442,8 @@ class StreamerProvider extends ChangeNotifier {
 
   String _lastMatchClock = '';
   String get lastMatchClock => _lastMatchClock;
+  bool _showMatchClock = false;
+  bool get showMatchClock => _showMatchClock;
 
   int? get previewTextureId => _streamingService.nativeBridge.previewTextureId;
   bool get isPortraitStream => _streamingService.nativeBridge.isPortraitStream;
@@ -454,10 +467,14 @@ class StreamerProvider extends ChangeNotifier {
     MatchSession session, {
     String? eventTag,
     String? matchClock,
+    bool? showMatchClock,
   }) {
     _currentSession = session;
     if (matchClock != null && matchClock.isNotEmpty) {
       _lastMatchClock = matchClock;
+    }
+    if (showMatchClock != null) {
+      _showMatchClock = showMatchClock;
     }
     if (_streamingState == StreamingState.live || _streamingState == StreamingState.connecting) {
       _streamingService.updateScoreboard(
@@ -466,6 +483,7 @@ class StreamerProvider extends ChangeNotifier {
         toastMessage: eventTag,
         anchorPosition: _config.anchorPosition,
         matchClock: _lastMatchClock,
+        showMatchClock: _showMatchClock,
         useShortNames: _useThreeLetterAcronyms,
         style: _scoreboardStyle,
         isOverlayVisible: _isOverlayVisible,
@@ -501,6 +519,7 @@ class StreamerProvider extends ChangeNotifier {
           matchSession: matchSession ?? _currentSession,
           isPortrait: isPortrait,
           matchClock: _lastMatchClock,
+          showMatchClock: _showMatchClock,
           useShortNames: _useThreeLetterAcronyms,
           isOverlayVisible: _isOverlayVisible,
           scale: _overlayScale,

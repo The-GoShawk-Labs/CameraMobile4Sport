@@ -121,10 +121,13 @@ class NativeStreamBurnerBridge {
   bool get isAudioMuted => _isAudioMuted;
   String _lastMatchClock = '';
   String get lastMatchClock => _lastMatchClock;
+  bool _lastShowMatchClock = false;
+  bool get lastShowMatchClock => _lastShowMatchClock;
 
   /// Explicitly resets cached match clock to 00:00 (used by MatchProvider.resetMatchTimer).
   void resetMatchClock() {
     _lastMatchClock = '00:00';
+    _lastShowMatchClock = false;
   }
   int? _previewTextureId;
   int? get previewTextureId => _previewTextureId;
@@ -483,16 +486,32 @@ class NativeStreamBurnerBridge {
 
   /// Starts hardware MP4 recording using RootEncoder's RecordController.
   /// Shares single running MediaCodec instance with RTMP streaming (Zero-Overhead / Single-Encode, Dual-Mux).
-  Future<bool> startRecord(String filePath) async {
+  Future<bool> startRecord(
+    String filePath, {
+    int? width,
+    int? height,
+    int? fps,
+    int? bitrate,
+    bool? isPortrait,
+    bool burnScoreboard = true,
+  }) async {
     if (kIsWeb || Platform.environment.containsKey('FLUTTER_TEST')) {
       _isRecording = true;
       _lastRecordPath = filePath;
       return true;
     }
     try {
-      final bool? success = await _methodChannel.invokeMethod('startRecord', {
+      final args = <String, dynamic>{
         'filePath': filePath,
-      });
+        'burnScoreboard': burnScoreboard,
+      };
+      if (width != null) args['width'] = width;
+      if (height != null) args['height'] = height;
+      if (fps != null) args['fps'] = fps;
+      if (bitrate != null) args['bitrate'] = bitrate;
+      if (isPortrait != null) args['isPortrait'] = isPortrait;
+
+      final bool? success = await _methodChannel.invokeMethod('startRecord', args);
       if (success == true) {
         _isRecording = true;
         _lastRecordPath = filePath;
@@ -567,6 +586,11 @@ class NativeStreamBurnerBridge {
       _lastMatchClock = merged['matchClock'] as String;
     } else if (_lastMatchClock.isNotEmpty) {
       merged['matchClock'] = _lastMatchClock;
+    }
+    if (merged['showMatchClock'] is bool) {
+      _lastShowMatchClock = merged['showMatchClock'] as bool;
+    } else {
+      merged['showMatchClock'] = _lastShowMatchClock;
     }
 
     if (!force && _lastDataMap != null && mapEquals(_lastDataMap, merged)) {
@@ -687,14 +711,73 @@ class NativeStreamBurnerBridge {
     }
   }
 
-  /// Sets hardware camera zoom level (1.0 .. 8.0) on active RootEncoder session
+  /// Sets hardware camera zoom level (e.g. 0.5 .. 8.0) on active RootEncoder session
   Future<void> setZoom(double zoom) async {
     try {
       await _methodChannel.invokeMethod('setZoom', {
-        'zoom': zoom.clamp(1.0, 8.0),
+        'zoom': zoom.clamp(0.4, 10.0),
       });
     } catch (e) {
       debugPrint('[NativeStreamBurnerBridge] setZoom error: $e');
+    }
+  }
+
+  /// Queries hardware camera zoom range from active RootEncoder session
+  Future<({double min, double max})?> getZoomRange() async {
+    try {
+      final result = await _methodChannel.invokeMapMethod<String, dynamic>(
+        'getZoomRange',
+      );
+      if (result == null) return null;
+      final min = (result['min'] as num?)?.toDouble();
+      final max = (result['max'] as num?)?.toDouble();
+      if (min == null || max == null || max < min) return null;
+      return (min: min, max: max);
+    } catch (e) {
+      debugPrint('[NativeStreamBurnerBridge] getZoomRange error: $e');
+      return null;
+    }
+  }
+
+  /// Queries Camera2 zoom range and physical ultra-wide lens capabilities.
+  Future<({
+    double minZoom,
+    double maxZoom,
+    bool hasUltraWide,
+    String? ultraWideCameraId,
+    String? standardCameraId,
+  })?> getCameraZoomCapabilities() async {
+    try {
+      final result = await _methodChannel.invokeMapMethod<String, dynamic>(
+        'getCameraZoomCapabilities',
+      );
+      if (result == null) return null;
+      final minZoom = (result['minZoom'] as num?)?.toDouble() ?? 1.0;
+      final maxZoom = (result['maxZoom'] as num?)?.toDouble() ?? 8.0;
+      final hasUltraWide = result['hasUltraWide'] as bool? ?? (minZoom < 1.0);
+      final ultraWideCameraId = result['ultraWideCameraId'] as String?;
+      final standardCameraId = result['standardCameraId'] as String?;
+      return (
+        minZoom: minZoom,
+        maxZoom: maxZoom,
+        hasUltraWide: hasUltraWide,
+        ultraWideCameraId: ultraWideCameraId,
+        standardCameraId: standardCameraId,
+      );
+    } catch (e) {
+      debugPrint('[NativeStreamBurnerBridge] getCameraZoomCapabilities error: $e');
+      return null;
+    }
+  }
+
+  /// Switches active RootEncoder session to a specific Android Camera2 ID.
+  Future<void> switchCameraById(String cameraId) async {
+    try {
+      await _methodChannel.invokeMethod('switchCameraById', {
+        'cameraId': cameraId,
+      });
+    } catch (e) {
+      debugPrint('[NativeStreamBurnerBridge] switchCameraById error: $e');
     }
   }
 
@@ -706,6 +789,87 @@ class NativeStreamBurnerBridge {
       });
     } catch (e) {
       debugPrint('[NativeStreamBurnerBridge] setTorch error: $e');
+    }
+  }
+
+  Future<void> setVideoStabilization(bool enabled) async {
+    if (kIsWeb || Platform.environment.containsKey('FLUTTER_TEST')) return;
+    try {
+      await _methodChannel.invokeMethod('setVideoStabilization', {
+        'enabled': enabled,
+      });
+    } catch (e) {
+      debugPrint('[NativeStreamBurnerBridge] setVideoStabilization error: $e');
+    }
+  }
+
+  Future<void> setExposureCompensation(int steps) async {
+    if (kIsWeb || Platform.environment.containsKey('FLUTTER_TEST')) return;
+    try {
+      await _methodChannel.invokeMethod('setExposureCompensation', {
+        'steps': steps,
+      });
+    } catch (e) {
+      debugPrint('[NativeStreamBurnerBridge] setExposureCompensation error: $e');
+    }
+  }
+
+  Future<void> setExposureLock(bool locked) async {
+    if (kIsWeb || Platform.environment.containsKey('FLUTTER_TEST')) return;
+    try {
+      await _methodChannel.invokeMethod('setExposureLock', {
+        'locked': locked,
+      });
+    } catch (e) {
+      debugPrint('[NativeStreamBurnerBridge] setExposureLock error: $e');
+    }
+  }
+
+  Future<void> setFocusLock(bool locked) async {
+    if (kIsWeb || Platform.environment.containsKey('FLUTTER_TEST')) return;
+    try {
+      await _methodChannel.invokeMethod('setFocusLock', {
+        'locked': locked,
+      });
+    } catch (e) {
+      debugPrint('[NativeStreamBurnerBridge] setFocusLock error: $e');
+    }
+  }
+
+  Future<void> applyNativeCameraSettings({
+    bool? stabilizationEnabled,
+    int? exposureSteps,
+    bool? exposureLocked,
+    bool? focusLocked,
+    double? zoom,
+  }) async {
+    if (kIsWeb || Platform.environment.containsKey('FLUTTER_TEST')) return;
+    try {
+      final args = <String, dynamic>{};
+      if (stabilizationEnabled != null) {
+        args['stabilizationEnabled'] = stabilizationEnabled;
+      }
+      if (exposureSteps != null) args['exposureSteps'] = exposureSteps;
+      if (exposureLocked != null) args['exposureLocked'] = exposureLocked;
+      if (focusLocked != null) args['focusLocked'] = focusLocked;
+      if (zoom != null) args['zoom'] = zoom;
+      await _methodChannel.invokeMethod('applyNativeCameraSettings', args);
+    } catch (e) {
+      debugPrint('[NativeStreamBurnerBridge] applyNativeCameraSettings error: $e');
+    }
+  }
+
+  Future<Map<String, dynamic>?> getNativeCameraCapabilities() async {
+    if (kIsWeb || Platform.environment.containsKey('FLUTTER_TEST')) return null;
+    try {
+      final res = await _methodChannel.invokeMethod<Map<dynamic, dynamic>>(
+        'getNativeCameraCapabilities',
+      );
+      if (res == null) return null;
+      return Map<String, dynamic>.from(res);
+    } catch (e) {
+      debugPrint('[NativeStreamBurnerBridge] getNativeCameraCapabilities error: $e');
+      return null;
     }
   }
 
@@ -962,6 +1126,7 @@ class NativeStreamBurnerBridge {
     } else if (_lastMatchClock.isNotEmpty) {
       effectiveClock = _lastMatchClock;
     }
+    _lastShowMatchClock = state.showMatchClock;
 
     final effectiveStyle = state.style.name != ScoreboardThemeStyle.tvProBroadcast.name
         ? state.style

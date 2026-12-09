@@ -413,6 +413,20 @@ void main() {
       expect(customFullUrl.isCustomRtmp, isTrue);
     });
 
+    test('StreamConfig.loadFromPreferences preserves empty streamKey for custom RTMP URL', () async {
+      SharedPreferences.setMockInitialValues({});
+      const customConfig = StreamConfig(
+        serverUrl: 'rtmp://192.168.68.57:1935/live/sport',
+        streamKey: '',
+        credentialReference: '',
+      );
+      await customConfig.saveToPreferences();
+
+      final loaded = await StreamConfig.loadFromPreferences();
+      expect(loaded.serverUrl, 'rtmp://192.168.68.57:1935/live/sport');
+      expect(loaded.streamKey, isEmpty);
+    });
+
     test('StreamingService surfaces descriptive error when required key is missing', () async {
       final streamingService = StreamingService();
       const ytWithoutKey = StreamConfig(

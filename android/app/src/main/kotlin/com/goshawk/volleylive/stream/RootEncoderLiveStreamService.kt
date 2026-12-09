@@ -4,6 +4,8 @@ import android.content.Context
 import android.graphics.BitmapFactory
 import android.graphics.SurfaceTexture
 import android.hardware.camera2.CameraCaptureSession
+import android.hardware.camera2.CameraCharacteristics
+import android.hardware.camera2.CameraManager
 import android.hardware.camera2.CaptureRequest
 import android.media.MediaCodec
 import android.media.MediaCodecInfo
@@ -79,6 +81,8 @@ class RootEncoderLiveStreamService(
     private var deviceOrientationDegrees = -1
     @Volatile
     private var explicitPortraitOverride: Boolean? = null
+    @Volatile
+    private var currentZoomLevel: Float = 1.0f
 
     @Volatile
     private var currentWidth = 1920
@@ -104,6 +108,16 @@ class RootEncoderLiveStreamService(
     private var overlayScaleFactor = 1.0f
     @Volatile
     private var isAudioMuted = false
+    @Volatile
+    private var isStabilizationEnabled = true
+    @Volatile
+    private var exposureCompensationSteps = 0
+    @Volatile
+    private var isExposureLocked = false
+    @Volatile
+    private var isFocusLocked = false
+    @Volatile
+    private var burnScoreboardOnRecord = true
 
     private var renderer = VolleyballScoreboardBitmapRenderer(1920, 1080)
     private var lastScoreboardData = VolleyballScoreboardData()
@@ -528,21 +542,11 @@ class RootEncoderLiveStreamService(
                     throw IllegalStateException("Sprzętowy enkoder MediaCodec H.264 odrzucił konfigurację ${currentWidth}x${currentHeight}@${currentFps}fps (rot=$rotation)")
                 }
 
-                // AAC 128 kbps, 48000 Hz stereo from device microphone (fallback to 44100 Hz if needed)
-                val audioPrepared = camera.prepareAudio(
-                    currentAudioBitrate,
-                    currentAudioSampleRate,
-                    true,
-                    false,
-                    false
-                ) || camera.prepareAudio(
-                    128_000,
-                    44_100,
-                    true,
-                    false,
-                    false
-                )
-
+                // AAC 128 kbps, 48000 Hz stereo from device microphone (fallback to 44100 Hz / mono if needed)
+                val audioPrepared = prepareAudioWithFallback(camera)
+                val hasAudioPerm = context.checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) ==
+                    android.content.pm.PackageManager.PERMISSION_GRANTED
+                Log.i(TAG, "Audio preparation: prepared=$audioPrepared, hasRecordAudioPerm=$hasAudioPerm, isAudioMuted=$isAudioMuted")
                 if (!audioPrepared) {
                     Log.w(TAG, "Hardware AAC audio preparation returned false; proceeding with video stream")
                 }
@@ -578,6 +582,7 @@ class RootEncoderLiveStreamService(
 
             try {
                 camera.startStream(endpoint)
+                applyAudioMuteState(camera)
             } catch (e: Exception) {
                 Log.w(TAG, "startStream threw exception (${e.message}); attempting fallback with default H.264 profile")
                 if (!isAlreadyRecording) {
@@ -595,24 +600,13 @@ class RootEncoderLiveStreamService(
                     if (!fallbackPrepared) {
                         throw e
                     }
-                    val audioFallbackPrepared = camera.prepareAudio(
-                        currentAudioBitrate,
-                        currentAudioSampleRate,
-                        true,
-                        false,
-                        false
-                    ) || camera.prepareAudio(
-                        128_000,
-                        44_100,
-                        true,
-                        false,
-                        false
-                    )
+                    val audioFallbackPrepared = prepareAudioWithFallback(camera)
                     if (!audioFallbackPrepared) {
                         Log.w(TAG, "Audio fallback prepareAudio returned false")
                     }
                     applyAudioMuteState(camera)
                     camera.startStream(endpoint)
+                    applyAudioMuteState(camera)
                 } else {
                     throw e
                 }
@@ -622,6 +616,9 @@ class RootEncoderLiveStreamService(
                 // Attach shared SurfaceTexture preview & OpenGL scoreboard filter AFTER startStream initializes GlStreamInterface
                 attachSharedPreviewIfPossible(camera)
                 attachAndRefreshScoreboardFilter(camera)
+            }
+            if (kotlin.math.abs(currentZoomLevel - 1.0f) > 0.01f) {
+                applyZoom(camera, currentZoomLevel)
             }
 
             Log.i(
@@ -748,19 +745,7 @@ class RootEncoderLiveStreamService(
 
             // 7. ZAWSZE przygotuj enkoder audio AAC przed ewentualnym startStream
             // Zapobiega: IllegalStateException: AudioEncoder not prepared yet. You must call prepare method before start it
-            val audioPrepared = camera.prepareAudio(
-                currentAudioBitrate,
-                currentAudioSampleRate,
-                true,
-                false,
-                false
-            ) || camera.prepareAudio(
-                128_000,
-                44_100,
-                true,
-                false,
-                false
-            )
+            val audioPrepared = prepareAudioWithFallback(camera)
             if (!audioPrepared) {
                 Log.w(TAG, "reconfigureStream: prepareAudio returned false")
             }
@@ -938,6 +923,113 @@ class RootEncoderLiveStreamService(
      * w ktĂłrym auto-ekspozycja domyĹ›lnie obniĹĽa klatkaĹĽ do np. 10-15 fps.
      * Wykonywane asynchronicznie z pÄ™tlÄ… retry oczekujÄ…cÄ… na gotowoĹ›Ä‡ asynchronicznej sesji CameraCaptureSession.
      */
+    private suspend fun withActiveCamera2Request(
+        maxAttempts: Int = 15,
+        block: (CaptureRequest.Builder, CameraCaptureSession, Handler?, CameraCaptureSession.CaptureCallback?, CameraCharacteristics?) -> Unit
+    ): Boolean {
+        val camera = rtmpCamera2 ?: return false
+        val baseClass = Camera2Base::class.java
+        val cameraManagerField = baseClass.getDeclaredField("cameraManager").apply { isAccessible = true }
+        val cameraManager = cameraManagerField.get(camera) ?: return false
+
+        val mgrClass = cameraManager.javaClass
+        val builderField = mgrClass.getDeclaredField("builderInputSurface").apply { isAccessible = true }
+        val sessionField = mgrClass.getDeclaredField("cameraCaptureSession").apply { isAccessible = true }
+        val handlerField = mgrClass.getDeclaredField("cameraHandler").apply { isAccessible = true }
+        val cbField = mgrClass.getDeclaredField("cb").apply { isAccessible = true }
+
+        var chars: CameraCharacteristics? = null
+        try {
+            val sysMgr = context.getSystemService(Context.CAMERA_SERVICE) as? CameraManager
+            val camId = camera.currentCameraId
+            if (sysMgr != null && camId != null) {
+                chars = sysMgr.getCameraCharacteristics(camId)
+            }
+        } catch (_: Exception) {}
+
+        var attempts = 0
+        while (attempts < maxAttempts) {
+            val builder = builderField.get(cameraManager) as? CaptureRequest.Builder
+            val session = sessionField.get(cameraManager) as? CameraCaptureSession
+            val handler = handlerField.get(cameraManager) as? Handler
+            val cb = cbField.get(cameraManager) as? CameraCaptureSession.CaptureCallback
+            if (builder != null && session != null) {
+                try {
+                    block(builder, session, handler, cb, chars)
+                    session.setRepeatingRequest(builder.build(), cb, handler)
+                    return true
+                } catch (e: Exception) {
+                    Log.w(TAG, "withActiveCamera2Request attempt $attempts failed: ${e.message}")
+                }
+            }
+            delay(50)
+            attempts++
+        }
+        return false
+    }
+
+    private fun applyCamera2SettingsToBuilder(
+        builder: CaptureRequest.Builder,
+        chars: CameraCharacteristics?
+    ) {
+        // Video stabilization (EIS / OIS)
+        try {
+            if (isStabilizationEnabled) {
+                val eisModes = chars?.get(CameraCharacteristics.CONTROL_AVAILABLE_VIDEO_STABILIZATION_MODES)
+                if (eisModes != null && eisModes.contains(CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE_ON)) {
+                    builder.set(
+                        CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE,
+                        CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE_ON
+                    )
+                }
+                val oisModes = chars?.get(CameraCharacteristics.LENS_INFO_AVAILABLE_OPTICAL_STABILIZATION)
+                if (oisModes != null && oisModes.contains(CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE_ON)) {
+                    builder.set(
+                        CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE,
+                        CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE_ON
+                    )
+                }
+            } else {
+                builder.set(
+                    CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE,
+                    CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE_OFF
+                )
+                builder.set(
+                    CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE,
+                    CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE_OFF
+                )
+            }
+        } catch (_: Exception) {}
+
+        // Exposure compensation
+        try {
+            val range = chars?.get(CameraCharacteristics.CONTROL_AE_COMPENSATION_RANGE)
+            val clamped = if (range != null) {
+                exposureCompensationSteps.coerceIn(range.lower, range.upper)
+            } else {
+                exposureCompensationSteps
+            }
+            builder.set(CaptureRequest.CONTROL_AE_EXPOSURE_COMPENSATION, clamped)
+        } catch (_: Exception) {}
+
+        // Exposure lock
+        try {
+            builder.set(CaptureRequest.CONTROL_AE_LOCK, isExposureLocked)
+        } catch (_: Exception) {}
+
+        // Focus mode / lock
+        try {
+            builder.set(
+                CaptureRequest.CONTROL_AF_MODE,
+                if (isFocusLocked) {
+                    CaptureRequest.CONTROL_AF_MODE_OFF
+                } else {
+                    CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_VIDEO
+                }
+            )
+        } catch (_: Exception) {}
+    }
+
     private fun enforceFixedAeFpsRange(targetFps: Int) {
         aeFpsJob?.cancel()
         aeFpsJob = scope.launch {
@@ -1015,6 +1107,12 @@ class RootEncoderLiveStreamService(
                     if (builder != null && session != null) {
                         try {
                             builder.set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, bestRange)
+                            val sysMgr = context.getSystemService(Context.CAMERA_SERVICE) as? CameraManager
+                            val camId = camera.currentCameraId
+                            val chars = if (sysMgr != null && camId != null) {
+                                try { sysMgr.getCameraCharacteristics(camId) } catch (_: Exception) { null }
+                            } else null
+                            applyCamera2SettingsToBuilder(builder, chars)
                             session.setRepeatingRequest(builder.build(), cb, handler)
                             Log.i(TAG, "Successfully locked Camera2 to fixed AE FPS Range: $bestRange on attempt $attempts")
                             return@launch
@@ -1080,7 +1178,7 @@ class RootEncoderLiveStreamService(
                            data.colorB != lastScoreboardData.colorB
 
         val clockChanged = resolvedClock != lastScoreboardData.matchClock
-        val clockWasReset = clockChanged && (resolvedClock == "00:00" || resolvedClock == "00:00:00")
+        val showMatchClockChanged = data.showMatchClock != lastScoreboardData.showMatchClock
 
         val normalizedData = data.copy(
             anchorPosition = currentAnchorPosition,
@@ -1092,10 +1190,10 @@ class RootEncoderLiveStreamService(
 
         val filter = scoreboardFilter ?: return
 
-        // Jeśli zmieniły się punkty, sety, serwujący, styl lub zresetowano zegar - renderujemy i wrzucamy do GL natychmiast.
-        // Jeśli zmienił się tylko zegar meczowy - ograniczamy taktowanie do max 2x/s, eliminując "pipelineFull: too many frames".
+        // Jeśli zmieniły się punkty, sety, serwujący, styl, widoczność zegara lub 1-sekundowy zegar meczowy,
+        // renderujemy i wrzucamy do OpenGL natychmiast, aby uniknąć pominiętych sekund i nienaturalnego rytmu.
         val now = System.nanoTime()
-        val shouldUpload = scoreChanged || styleChanged || clockWasReset || (clockChanged && (now - lastScoreboardUploadNs >= MIN_CLOCK_UPLOAD_INTERVAL_NS))
+        val shouldUpload = scoreChanged || styleChanged || clockChanged || showMatchClockChanged
 
         if (shouldUpload) {
             val dirtySnapshot = if (styleChanged) renderer.forceRenderAndSnapshot() else renderer.renderAndSnapshotIfDirty()
@@ -1171,6 +1269,13 @@ class RootEncoderLiveStreamService(
         rtmpCamera2?.let { applyAudioMuteState(it) }
     }
 
+    private fun prepareAudioWithFallback(camera: RtmpCamera2): Boolean {
+        return camera.prepareAudio(currentAudioBitrate, currentAudioSampleRate, true, false, false) ||
+            camera.prepareAudio(128_000, 44_100, true, false, false) ||
+            camera.prepareAudio(currentAudioBitrate, currentAudioSampleRate, false, false, false) ||
+            camera.prepareAudio(128_000, 44_100, false, false, false)
+    }
+
     private fun applyAudioMuteState(camera: RtmpCamera2) {
         try {
             if (isAudioMuted) {
@@ -1178,6 +1283,7 @@ class RootEncoderLiveStreamService(
             } else {
                 camera.enableAudio()
             }
+            Log.d(TAG, "applyAudioMuteState: isAudioMuted=$isAudioMuted")
         } catch (e: Exception) {
             Log.w(TAG, "applyAudioMuteState warning: ${e.message}")
         }
@@ -1312,16 +1418,30 @@ class RootEncoderLiveStreamService(
      */
     fun startRecord(
         filePath: String,
+        width: Int? = null,
+        height: Int? = null,
+        fps: Int? = null,
+        bitrate: Int? = null,
+        isPortrait: Boolean? = null,
+        burnScoreboard: Boolean = true,
         onSuccess: () -> Unit = {},
         onError: (String) -> Unit = {}
     ) {
         scope.launch {
             try {
-                executeStartRecordInternal(filePath)
+                executeStartRecordInternal(
+                    filePath = filePath,
+                    width = width,
+                    height = height,
+                    fps = fps,
+                    bitrate = bitrate,
+                    isPortrait = isPortrait,
+                    burnScoreboard = burnScoreboard
+                )
                 onSuccess()
             } catch (e: Exception) {
                 Log.e(TAG, "startRecord failed: ${e.message}", e)
-                val msg = e.message ?: "BĹ‚Ä…d uruchomienia nagrywania lokalnego MP4"
+                val msg = e.message ?: "Błąd uruchomienia nagrywania lokalnego MP4"
                 onStatusEvent?.invoke("ERROR", mapOf("error" to msg))
                 onError(msg)
             }
@@ -1329,11 +1449,35 @@ class RootEncoderLiveStreamService(
     }
 
     @Synchronized
-    private fun executeStartRecordInternal(filePath: String) {
+    private fun executeStartRecordInternal(
+        filePath: String,
+        width: Int? = null,
+        height: Int? = null,
+        fps: Int? = null,
+        bitrate: Int? = null,
+        isPortrait: Boolean? = null,
+        burnScoreboard: Boolean = true
+    ) {
         val camera = ensureCameraInstance()
         val isAlreadyStreaming = camera.isStreaming || isStreamingActive
+        burnScoreboardOnRecord = burnScoreboard
 
         if (!isAlreadyStreaming) {
+            if (width != null && height != null) {
+                val portraitFlag = isPortrait ?: (height > width)
+                explicitPortraitOverride = isPortrait
+                val longSide = maxOf(width, height)
+                val shortSide = minOf(width, height)
+                currentWidth = if (portraitFlag) shortSide else longSide
+                currentHeight = if (portraitFlag) longSide else shortSide
+            }
+            if (fps != null && fps > 0) {
+                currentFps = fps
+            }
+            if (bitrate != null && bitrate > 0) {
+                currentVideoBitrate = bitrate
+            }
+
             detachSharedPreviewIfAttached(camera)
             if (camera.isRecording) {
                 try {
@@ -1364,19 +1508,7 @@ class RootEncoderLiveStreamService(
                 throw IllegalStateException("SprzÄ™towy enkoder MediaCodec H.264 odrzuciĹ‚ konfiguracjÄ™ ${currentWidth}x${currentHeight}@${currentFps}fps")
             }
 
-            camera.prepareAudio(
-                currentAudioBitrate,
-                currentAudioSampleRate,
-                true,
-                false,
-                false
-            ) || camera.prepareAudio(
-                128_000,
-                44_100,
-                true,
-                false,
-                false
-            )
+            prepareAudioWithFallback(camera)
             applyAudioMuteState(camera)
 
             camera.forceFpsLimit(false)
@@ -1425,7 +1557,17 @@ class RootEncoderLiveStreamService(
 
         if (!isAlreadyStreaming) {
             attachSharedPreviewIfPossible(camera)
-            attachAndRefreshScoreboardFilter(camera)
+            if (burnScoreboardOnRecord) {
+                attachAndRefreshScoreboardFilter(camera)
+            } else {
+                try {
+                    camera.glInterface.clearFilters()
+                } catch (_: Exception) {}
+                scoreboardFilter = null
+            }
+        }
+        if (kotlin.math.abs(currentZoomLevel - 1.0f) > 0.01f) {
+            applyZoom(camera, currentZoomLevel)
         }
 
         Log.i(TAG, "RootEncoder hardware recording started: $filePath")
@@ -1486,13 +1628,45 @@ class RootEncoderLiveStreamService(
         }
     }
 
-    fun setZoom(level: Float) {
+    fun switchCameraById(cameraId: String) {
         scope.launch {
             try {
-                rtmpCamera2?.setZoom(level.coerceIn(1.0f, 8.0f))
+                val camera = rtmpCamera2 ?: return@launch
+                if (camera.currentCameraId != cameraId) {
+                    camera.switchCamera(cameraId)
+                }
             } catch (e: Exception) {
-                Log.w(TAG, "setZoom error: ${e.message}")
+                Log.w(TAG, "switchCameraById($cameraId) error: ${e.message}")
             }
+        }
+    }
+
+    private fun applyZoom(camera: RtmpCamera2, level: Float) {
+        try {
+            val range = camera.zoomRange
+            val minZoom = range?.lower ?: 0.5f
+            val maxZoom = range?.upper ?: 8.0f
+            camera.setZoom(level.coerceIn(minZoom, maxZoom))
+        } catch (e: Exception) {
+            Log.w(TAG, "setZoom error: ${e.message}")
+        }
+    }
+
+    fun getZoomRange(): Pair<Float, Float>? {
+        return try {
+            val range = rtmpCamera2?.zoomRange ?: return null
+            range.lower to range.upper
+        } catch (e: Exception) {
+            Log.w(TAG, "getZoomRange error: ${e.message}")
+            null
+        }
+    }
+
+    fun setZoom(level: Float) {
+        currentZoomLevel = level
+        scope.launch {
+            val camera = rtmpCamera2 ?: return@launch
+            applyZoom(camera, level)
         }
     }
 
@@ -1507,6 +1681,65 @@ class RootEncoderLiveStreamService(
                 }
             } catch (e: Exception) {
                 Log.w(TAG, "setTorch error: ${e.message}")
+            }
+        }
+    }
+
+    fun setVideoStabilization(enabled: Boolean) {
+        isStabilizationEnabled = enabled
+        scope.launch {
+            withActiveCamera2Request { builder, _, _, _, chars ->
+                applyCamera2SettingsToBuilder(builder, chars)
+            }
+        }
+    }
+
+    fun setExposureCompensation(steps: Int) {
+        exposureCompensationSteps = steps
+        scope.launch {
+            withActiveCamera2Request { builder, _, _, _, chars ->
+                applyCamera2SettingsToBuilder(builder, chars)
+            }
+        }
+    }
+
+    fun setExposureLock(locked: Boolean) {
+        isExposureLocked = locked
+        scope.launch {
+            withActiveCamera2Request { builder, _, _, _, chars ->
+                applyCamera2SettingsToBuilder(builder, chars)
+            }
+        }
+    }
+
+    fun setFocusLock(locked: Boolean) {
+        isFocusLocked = locked
+        scope.launch {
+            withActiveCamera2Request { builder, _, _, _, chars ->
+                applyCamera2SettingsToBuilder(builder, chars)
+            }
+        }
+    }
+
+    fun applyNativeCameraSettings(
+        stabilizationEnabled: Boolean? = null,
+        exposureSteps: Int? = null,
+        exposureLocked: Boolean? = null,
+        focusLocked: Boolean? = null,
+        zoom: Float? = null
+    ) {
+        stabilizationEnabled?.let { isStabilizationEnabled = it }
+        exposureSteps?.let { exposureCompensationSteps = it }
+        exposureLocked?.let { isExposureLocked = it }
+        focusLocked?.let { isFocusLocked = it }
+        zoom?.let { currentZoomLevel = it }
+        scope.launch {
+            val camera = rtmpCamera2
+            if (camera != null && zoom != null) {
+                applyZoom(camera, zoom)
+            }
+            withActiveCamera2Request { builder, _, _, _, chars ->
+                applyCamera2SettingsToBuilder(builder, chars)
             }
         }
     }

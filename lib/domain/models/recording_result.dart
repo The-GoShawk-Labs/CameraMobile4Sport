@@ -91,6 +91,8 @@ class MasterRecordingResult {
   final String? secondaryDisplayRelativePath;
   final int? secondaryFileSizeBytes;
   final bool containsScoreboardOverlay;
+  final String? mediaStoreUri;
+  final String? secondaryMediaStoreUri;
 
   const MasterRecordingResult({
     required this.filePath,
@@ -107,6 +109,8 @@ class MasterRecordingResult {
     String? secondaryDisplayRelativePath,
     this.secondaryFileSizeBytes,
     this.containsScoreboardOverlay = false,
+    this.mediaStoreUri,
+    this.secondaryMediaStoreUri,
   }) : displayRelativePath = displayRelativePath ?? filePath,
        secondaryDisplayRelativePath =
            secondaryDisplayRelativePath ?? secondaryFilePath;
@@ -214,6 +218,8 @@ class MasterRecordingResult {
     String? secondaryDisplayRelativePath,
     int? secondaryFileSizeBytes,
     bool? containsScoreboardOverlay,
+    String? mediaStoreUri,
+    String? secondaryMediaStoreUri,
   }) {
     return MasterRecordingResult(
       filePath: filePath ?? this.filePath,
@@ -233,6 +239,9 @@ class MasterRecordingResult {
           secondaryFileSizeBytes ?? this.secondaryFileSizeBytes,
       containsScoreboardOverlay:
           containsScoreboardOverlay ?? this.containsScoreboardOverlay,
+      mediaStoreUri: mediaStoreUri ?? this.mediaStoreUri,
+      secondaryMediaStoreUri:
+          secondaryMediaStoreUri ?? this.secondaryMediaStoreUri,
     );
   }
 

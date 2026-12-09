@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:volleylive/domain/models/recording_result.dart';
@@ -22,7 +23,16 @@ class StorageFolderPreset {
 
 class VideoStorageService {
   static const String _defaultSubDirectoryName = 'Movies/CameraMobile4Sport/mecze';
+  static const MethodChannel _mediaChannel = MethodChannel('com.goshawk.volleylive/media_storage');
   static int _fileSequence = 0;
+
+  static bool isPublicMediaSubPath(String subDirectory) {
+    final sanitized = sanitizeFolderName(subDirectory);
+    return sanitized.startsWith('Movies/') ||
+        sanitized == 'Movies' ||
+        sanitized.startsWith('DCIM/') ||
+        sanitized == 'DCIM';
+  }
 
   /// Predefiniowane presety folderów dla wygody użytkownika
   static const List<StorageFolderPreset> defaultPresets = [
@@ -137,7 +147,9 @@ class VideoStorageService {
     return '[Folder] / ${segments.sublist(segments.length - 2).join('/')}';
   }
 
-  /// Pobiera dedykowany katalog dla nagrań Master REC z uwzględnieniem wybranego podfolderu.
+  /// Pobiera dedykowany katalog roboczy dla nagrań Master REC (zawsze zapisywalny podczas nagrywania).
+  /// Dla lokalizacji publicznych (Movies/...) plik jest po zakończeniu nagrywania publikowany
+  /// do publicznego katalogu mediów telefonu przez Android MediaStore API.
   Future<Directory> getMasterRecordingDirectory([String? subDirectory]) async {
     final targetSubPath = sanitizeFolderName(subDirectory ?? _defaultSubDirectoryName);
 
@@ -151,41 +163,15 @@ class VideoStorageService {
     }
 
     try {
-      // Obsługa publicznego katalogu wideo w pamięci współdzielonej telefonu (Movies/...)
+      // Szybki, gwarantowanie zapisywalny katalog roboczy dla aktywnego enkodera / FFmpeg
       if (targetSubPath.startsWith('Movies/')) {
         final movieSubPath = targetSubPath.substring('Movies/'.length);
-
-        // 1. Sprawdź standardowy katalog publiczny /storage/emulated/0/Movies
-        final publicMoviesDir = Directory('/storage/emulated/0/Movies/$movieSubPath');
-        try {
-          if (!await publicMoviesDir.exists()) {
-            await publicMoviesDir.create(recursive: true);
-          }
-          // Sprawdź czy katalog jest rzeczywiście zapisywalny w Android Scoped Storage
-          final testProbe = File('${publicMoviesDir.path}/.probe_${DateTime.now().millisecondsSinceEpoch}.tmp');
-          await testProbe.writeAsString('probe');
-          if (await testProbe.exists()) {
-            await testProbe.delete();
-          }
-          return publicMoviesDir;
-        } catch (_) {
-          // Publiczny folder Movies jest niedostępny bez uprawnień zarządzania pamięcią / SAF
-        }
-
-        // 2. Fallback na getExternalStorageDirectories(movies) - folder specyficzny dla aplikacji
-        // (np. /storage/emulated/0/Android/data/com.goshawk.volleylive.volleylive/files/Movies/...)
-        // Jest w pełni zapisywalny bez żadnych specjalnych uprawnień w Android 11-16!
         try {
           final externalDirs = await getExternalStorageDirectories(type: StorageDirectory.movies);
           if (externalDirs != null && externalDirs.isNotEmpty) {
             final targetDir = Directory('${externalDirs.first.path}/$movieSubPath');
             if (!await targetDir.exists()) {
               await targetDir.create(recursive: true);
-            }
-            final testProbe = File('${targetDir.path}/.probe_${DateTime.now().millisecondsSinceEpoch}.tmp');
-            await testProbe.writeAsString('probe');
-            if (await testProbe.exists()) {
-              await testProbe.delete();
             }
             return targetDir;
           }
@@ -258,11 +244,57 @@ class VideoStorageService {
     }
   }
 
+  /// Publikuje gotowy plik MP4 do publicznego katalogu mediów telefonu (Android MediaStore),
+  /// dzięki czemu jest on bezpośrednio widoczny w Galerii oraz menedżerze plików bez podłączania USB.
+  Future<({String filePath, String? mediaStoreUri, String displayRelativePath, int fileSizeBytes})?>
+      publishToPublicMediaStore({
+    required String sourcePath,
+    required String subDirectory,
+    String? displayName,
+    bool deleteSource = true,
+  }) async {
+    if (Platform.environment.containsKey('FLUTTER_TEST') || !Platform.isAndroid) {
+      return null;
+    }
+    final sanitized = sanitizeFolderName(subDirectory);
+    if (!isPublicMediaSubPath(sanitized)) {
+      return null;
+    }
+    final sourceFile = File(sourcePath);
+    if (!sourceFile.existsSync()) return null;
+
+    final fileName = displayName ?? sourcePath.replaceAll('\\', '/').split('/').last;
+    try {
+      final res = await _mediaChannel.invokeMethod<Map<dynamic, dynamic>>(
+        'saveVideoToMediaStore',
+        {
+          'sourcePath': sourcePath,
+          'relativePath': sanitized,
+          'displayName': fileName,
+          'deleteSource': deleteSource,
+        },
+      );
+      if (res == null) return null;
+      final uri = res['uri'] as String?;
+      final resolvedPath = (res['filePath'] as String?) ?? '/storage/emulated/0/$sanitized/$fileName';
+      final relPath = (res['relativePath'] as String?) ?? '$sanitized/$fileName';
+      final sizeBytes = (res['fileSizeBytes'] as num?)?.toInt() ??
+          (sourceFile.existsSync() ? sourceFile.lengthSync() : 0);
+      return (
+        filePath: resolvedPath,
+        mediaStoreUri: uri,
+        displayRelativePath: '[Pamięć Telefonu] / $relPath',
+        fileSizeBytes: sizeBytes,
+      );
+    } catch (_) {
+      return null;
+    }
+  }
+
   /// Finalizuje plik nagrania:
-  /// Jeśli plik tymczasowy pochodzi z CameraController (XFile),
-  /// przenosi go lub kopiuje do dedykowanego katalogu docelowego.
-  /// Zgodnie z wymaganiami zapisywany jest wyłącznie pojedynczy, kompletny plik wideo .mp4
-  /// bez żadnych dodatkowych plików bocznych (.meta.json, .srt).
+  /// Jeśli plik tymczasowy pochodzi z CameraController (XFile) lub RootEncoder,
+  /// przenosi go do katalogu docelowego i (dla folderów publicznych Movies/...)
+  /// publikuje w Android MediaStore, aby był dostępny bezpośrednio na smartfonie.
   Future<MasterRecordingResult> finalizeRecording({
     required String? sourcePath,
     required Duration duration,
@@ -270,35 +302,52 @@ class VideoStorageService {
     String? subDirectory,
     RecordedVideoOrientation recordedOrientation = RecordedVideoOrientation.landscape,
     RecordingType recordingType = RecordingType.rawCamera,
+    bool publishToPublicStorage = true,
   }) async {
+    final sanitizedFolder = sanitizeFolderName(subDirectory ?? _defaultSubDirectoryName);
     final targetPath = await generateNewRecordingPath(
-      subDirectory: subDirectory,
+      subDirectory: sanitizedFolder,
       recordingType: recordingType,
     );
-    final relativeDisplay = toRelativeDisplayPath(targetPath);
+    var relativeDisplay = toRelativeDisplayPath(targetPath);
 
     String finalVideoPath = targetPath;
+    String? mediaStoreUri;
     int finalSizeBytes = 0;
 
     if (sourcePath != null && sourcePath.isNotEmpty && File(sourcePath).existsSync() && !isSimulated) {
       final sourceFile = File(sourcePath);
-      try {
-        await sourceFile.copy(targetPath);
+      if (sourcePath != targetPath) {
         try {
-          await sourceFile.delete();
-        } catch (_) {}
-
-        try {
-          if (!Platform.isWindows) {
-            await Process.run('chmod', ['666', targetPath]);
-          }
-        } catch (_) {}
+          await sourceFile.copy(targetPath);
+          try {
+            await sourceFile.delete();
+          } catch (_) {}
+          finalVideoPath = targetPath;
+        } catch (_) {
+          finalVideoPath = sourcePath;
+        }
+      } else {
         finalVideoPath = targetPath;
-      } catch (_) {
-        finalVideoPath = sourcePath;
       }
+
       final savedFile = File(finalVideoPath);
-      finalSizeBytes = await savedFile.length();
+      finalSizeBytes = savedFile.existsSync() ? await savedFile.length() : 0;
+
+      if (publishToPublicStorage && isPublicMediaSubPath(sanitizedFolder)) {
+        final published = await publishToPublicMediaStore(
+          sourcePath: finalVideoPath,
+          subDirectory: sanitizedFolder,
+          displayName: finalVideoPath.replaceAll('\\', '/').split('/').last,
+          deleteSource: true,
+        );
+        if (published != null) {
+          finalVideoPath = published.filePath;
+          mediaStoreUri = published.mediaStoreUri;
+          relativeDisplay = published.displayRelativePath;
+          finalSizeBytes = published.fileSizeBytes;
+        }
+      }
     } else {
       // Tryb symulacyjny (testy jednostkowe / brak fizycznego sensora)
       final simulatedSize = (duration.inSeconds * 1024 * 1024).clamp(1024 * 256, 1024 * 1024 * 500);
@@ -314,6 +363,7 @@ class VideoStorageService {
       isSimulated: isSimulated,
       recordedOrientation: recordedOrientation,
       recordingType: recordingType,
+      mediaStoreUri: mediaStoreUri,
     );
   }
 
@@ -323,33 +373,79 @@ class VideoStorageService {
     required String targetSubDirectory,
   }) async {
     final sanitized = sanitizeFolderName(targetSubDirectory);
-    final targetDir = await getMasterRecordingDirectory(sanitized);
     final fileName = currentResult.fileName;
+
+    if (!currentResult.isSimulated &&
+        !Platform.environment.containsKey('FLUTTER_TEST') &&
+        Platform.isAndroid &&
+        currentResult.mediaStoreUri != null &&
+        isPublicMediaSubPath(sanitized)) {
+      try {
+        final res = await _mediaChannel.invokeMethod<Map<dynamic, dynamic>>(
+          'moveMediaStoreVideo',
+          {
+            'uri': currentResult.mediaStoreUri,
+            'targetRelativePath': sanitized,
+            'displayName': fileName,
+          },
+        );
+        if (res != null) {
+          final newPath = (res['filePath'] as String?) ?? currentResult.filePath;
+          final relPath = (res['relativePath'] as String?) ?? '$sanitized/$fileName';
+          return currentResult.copyWith(
+            filePath: newPath,
+            displayRelativePath: '[Pamięć Telefonu] / $relPath',
+            mediaStoreUri: (res['uri'] as String?) ?? currentResult.mediaStoreUri,
+          );
+        }
+      } catch (_) {}
+    }
+
+    final targetDir = await getMasterRecordingDirectory(sanitized);
     final newFilePath = '${targetDir.path}/$fileName';
+    String? newMediaUri = currentResult.mediaStoreUri;
+    String finalPath = newFilePath;
+    String newDisplayRelative = toRelativeDisplayPath(newFilePath);
 
     if (currentResult.filePath != newFilePath &&
         File(currentResult.filePath).existsSync() &&
         !currentResult.isSimulated) {
+      if (isPublicMediaSubPath(sanitized) &&
+          !Platform.environment.containsKey('FLUTTER_TEST') &&
+          Platform.isAndroid) {
+        final published = await publishToPublicMediaStore(
+          sourcePath: currentResult.filePath,
+          subDirectory: sanitized,
+          displayName: fileName,
+          deleteSource: true,
+        );
+        if (published != null) {
+          finalPath = published.filePath;
+          newDisplayRelative = published.displayRelativePath;
+          newMediaUri = published.mediaStoreUri;
+          return currentResult.copyWith(
+            filePath: finalPath,
+            displayRelativePath: newDisplayRelative,
+            mediaStoreUri: newMediaUri,
+          );
+        }
+      }
+
       final currentFile = File(currentResult.filePath);
       try {
         await currentFile.copy(newFilePath);
         try {
           await currentFile.delete();
         } catch (_) {}
-        try {
-          if (!Platform.isWindows) {
-            await Process.run('chmod', ['666', newFilePath]);
-          }
-        } catch (_) {}
       } catch (_) {
         return currentResult;
       }
     }
 
-    final newDisplayRelative = toRelativeDisplayPath(newFilePath);
     return currentResult.copyWith(
-      filePath: newFilePath,
+      filePath: finalPath,
       displayRelativePath: newDisplayRelative,
+      mediaStoreUri: newMediaUri,
     );
   }
 }

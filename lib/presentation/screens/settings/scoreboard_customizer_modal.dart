@@ -193,6 +193,7 @@ class _ScoreboardCustomizerModalState extends State<ScoreboardCustomizerModal> {
                                       anchorPosition: streamer.scoreboardAnchorPosition,
                                       showServeIndicator: streamer.showServeIndicator,
                                       matchDuration: match.matchDuration,
+                                      showMatchClock: match.shouldShowScoreboardClock,
                                       activeSpecialEvent: match.activeSpecialEvent,
                                       useThreeLetterAcronyms: streamer.useThreeLetterAcronyms,
                                     ),

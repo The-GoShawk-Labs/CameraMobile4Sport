@@ -496,6 +496,8 @@ class _PipVideoPlayerOverlayState extends State<PipVideoPlayerOverlay> {
                     style: streamer?.scoreboardStyle ?? ScoreboardThemeStyle.tvProBroadcast,
                     isStandaloneCard: true,
                     showServeIndicator: streamer?.showServeIndicator ?? true,
+                    matchDuration: match.matchDuration,
+                    showMatchClock: match.shouldShowScoreboardClock,
                     useThreeLetterAcronyms: streamer?.useThreeLetterAcronyms ?? false,
                   ),
                 ),

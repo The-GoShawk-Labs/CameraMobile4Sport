@@ -133,9 +133,11 @@ class _StorageFolderPickerModalState extends State<StorageFolderPickerModal> {
                       style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: Colors.white),
                     ),
                     const SizedBox(height: 4),
-                    const Text(
-                      'Plik wideo MP4 zostanie zarchiwizowany w tej lokalizacji natychmiast po zatrzymaniu nagrywania.',
-                      style: TextStyle(fontSize: 10, color: AppTheme.textSecondary),
+                    Text(
+                      VideoStorageService.isPublicMediaSubPath(_selectedFolder)
+                          ? 'Plik MP4 zostanie zapisany przez MediaStore bezpośrednio w publicznej pamięci telefonu (widoczny w Galerii i menedżerze plików bez USB).'
+                          : 'Plik MP4 zostanie zapisany w prywatnym sandboxie aplikacji (niedostępny w Galerii).',
+                      style: const TextStyle(fontSize: 10, color: AppTheme.textSecondary),
                     ),
                   ],
                 ),

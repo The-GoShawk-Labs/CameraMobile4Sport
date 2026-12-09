@@ -507,6 +507,10 @@ class PhoneAStatusSyncPayload {
   final bool hasStreamKey;
   final String? maskedStreamKey;
   final String? streamKey;
+  final double? zoom;
+  final double? minZoomLevel;
+  final double? maxZoomLevel;
+  final bool? hasUltraWide;
 
   const PhoneAStatusSyncPayload({
     required this.isRecording,
@@ -527,6 +531,10 @@ class PhoneAStatusSyncPayload {
     this.hasStreamKey = false,
     this.maskedStreamKey,
     this.streamKey,
+    this.zoom,
+    this.minZoomLevel,
+    this.maxZoomLevel,
+    this.hasUltraWide,
   });
 
   Map<String, dynamic> toMap() => {
@@ -549,6 +557,10 @@ class PhoneAStatusSyncPayload {
     'hasStreamKey': hasStreamKey,
     if (maskedStreamKey != null) 'maskedStreamKey': maskedStreamKey,
     if (streamKey != null) 'streamKey': streamKey,
+    if (zoom != null) 'zoom': zoom,
+    if (minZoomLevel != null) 'minZoomLevel': minZoomLevel,
+    if (maxZoomLevel != null) 'maxZoomLevel': maxZoomLevel,
+    if (hasUltraWide != null) 'hasUltraWide': hasUltraWide,
   };
 
   factory PhoneAStatusSyncPayload.fromMap(Map<String, dynamic> map) {
@@ -572,6 +584,10 @@ class PhoneAStatusSyncPayload {
       hasStreamKey: map['hasStreamKey'] as bool? ?? false,
       maskedStreamKey: map['maskedStreamKey'] as String?,
       streamKey: map['streamKey'] as String?,
+      zoom: (map['zoom'] as num?)?.toDouble(),
+      minZoomLevel: (map['minZoomLevel'] as num?)?.toDouble(),
+      maxZoomLevel: (map['maxZoomLevel'] as num?)?.toDouble(),
+      hasUltraWide: map['hasUltraWide'] as bool?,
     );
   }
 }

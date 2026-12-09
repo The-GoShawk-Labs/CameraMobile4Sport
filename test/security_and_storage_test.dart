@@ -4,7 +4,9 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:volleylive/core/security/secure_storage_service.dart';
 import 'package:volleylive/core/services/video_storage_service.dart';
 import 'package:volleylive/core/services/wakelock_service.dart';
+import 'package:volleylive/domain/models/camera_config.dart';
 import 'package:volleylive/domain/models/recording_result.dart';
+import 'package:volleylive/presentation/providers/camera_provider.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -172,6 +174,58 @@ void main() {
       expect(programResult.fileName.endsWith('.mp4'), isTrue);
       expect(programResult.metadataFilePath, isNull);
       expect(programResult.subtitlesFilePath, isNull);
+    });
+
+    test('Detects public media subpaths for MediaStore export', () {
+      expect(VideoStorageService.isPublicMediaSubPath('Movies/CameraMobile4Sport/mecze'), isTrue);
+      expect(VideoStorageService.isPublicMediaSubPath('DCIM/Volley'), isTrue);
+      expect(VideoStorageService.isPublicMediaSubPath('master_rec'), isFalse);
+    });
+  });
+
+  group('MatchRecordingPreset & NativeCameraCapabilities Tests', () {
+    test('Parses NativeCameraCapabilities from platform map', () {
+      final caps = NativeCameraCapabilities.fromMap({
+        'minZoom': 0.5,
+        'maxZoom': 10.0,
+        'hasUltraWide': true,
+        'supportsVideoStabilization': true,
+        'supportsOpticalStabilization': true,
+        'minExposureOffset': -3.0,
+        'maxExposureOffset': 3.0,
+        'exposureStep': 0.25,
+        'supports1080p60': true,
+        'supports4k30': true,
+        'supports4k60': false,
+      });
+      expect(caps.minZoom, equals(0.5));
+      expect(caps.maxZoom, equals(10.0));
+      expect(caps.hasUltraWide, isTrue);
+      expect(caps.supportsVideoStabilization, isTrue);
+      expect(caps.supportsOpticalStabilization, isTrue);
+      expect(caps.supports1080p60, isTrue);
+      expect(caps.supports4k30, isTrue);
+      expect(caps.supports4k60, isFalse);
+    });
+
+    test('CameraProvider applies predefined match recording presets', () async {
+      final provider = CameraProvider(enableAudioSim: false);
+
+      await provider.applyRecordingPreset(MatchRecordingPreset.matchRaw4k30);
+      expect(provider.activePreset, equals(MatchRecordingPreset.matchRaw4k30));
+      expect(provider.recordingType, equals(RecordingType.rawCamera));
+      expect(provider.settings.resolution, equals(VideoResolution.res4k));
+      expect(provider.settings.fps, equals(VideoFps.fps30));
+      expect(provider.settings.bitrateMbps, equals(20.0));
+
+      await provider.applyRecordingPreset(MatchRecordingPreset.matchProgramFhd60);
+      expect(provider.activePreset, equals(MatchRecordingPreset.matchProgramFhd60));
+      expect(provider.recordingType, equals(RecordingType.programWithScoreboard));
+      expect(provider.settings.resolution, equals(VideoResolution.res1080p));
+      expect(provider.settings.fps, equals(VideoFps.fps60));
+      expect(provider.settings.isStabilizationEnabled, isTrue);
+
+      provider.dispose();
     });
   });
 }

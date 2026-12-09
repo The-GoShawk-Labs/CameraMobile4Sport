@@ -437,6 +437,7 @@ class ScorerCameraQuickStrip extends StatelessWidget {
   final bool isControlsHidden;
   final RecordingType recordingType;
   final double currentZoom;
+  final double ultraWideZoom;
   final bool showUltraWideZoom;
   final bool showTeleZoom;
   final bool isOutdoor;
@@ -461,6 +462,7 @@ class ScorerCameraQuickStrip extends StatelessWidget {
     required this.isControlsHidden,
     required this.recordingType,
     required this.currentZoom,
+    this.ultraWideZoom = 0.5,
     required this.showUltraWideZoom,
     required this.showTeleZoom,
     required this.onToggleOverlay,
@@ -574,9 +576,9 @@ class ScorerCameraQuickStrip extends StatelessWidget {
                   children: [
                     if (showUltraWideZoom) ...[
                       _ZoomChip(
-                        label: '0.6x',
-                        selected: (currentZoom - 0.6).abs() < 0.2,
-                        onTap: () => onSelectZoom(0.6),
+                        label: '${ultraWideZoom.toStringAsFixed(1)}x',
+                        selected: (currentZoom - ultraWideZoom).abs() < 0.2,
+                        onTap: () => onSelectZoom(ultraWideZoom),
                       ),
                       const SizedBox(width: 3),
                     ],

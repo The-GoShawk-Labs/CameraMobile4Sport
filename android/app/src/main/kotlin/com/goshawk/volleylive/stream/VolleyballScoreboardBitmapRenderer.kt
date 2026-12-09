@@ -608,24 +608,26 @@ class VolleyballScoreboardBitmapRenderer(
         )
 
         // Zone 3: Right (Stopwatch Clock - Mobile High Visibility Badge)
-        val clockText = resolveClockText(data.matchClock)
-        val displayTime = "⏱ $clockText"
-        val clockW = (footerClockTextPaint.measureText(displayTime) + 12f * scale).coerceAtLeast(60f * scale)
-        val clockRight = overlayWidth - 8f * scale
-        clockPillRect.set(
-            clockRight - clockW,
-            footerCenterY - 8.5f * scale,
-            clockRight,
-            footerCenterY + 8.5f * scale
-        )
-        canvas.drawRoundRect(clockPillRect, 4f * scale, 4f * scale, footerClockPillBgPaint)
-        canvas.drawRoundRect(clockPillRect, 4f * scale, 4f * scale, footerClockPillBorderPaint)
-        canvas.drawText(
-            displayTime,
-            clockPillRect.centerX(),
-            footerCenterY + 3.2f * scale,
-            footerClockTextPaint
-        )
+        if (data.showMatchClock) {
+            val clockText = resolveClockText(data.matchClock)
+            val displayTime = "⏱ $clockText"
+            val clockW = (footerClockTextPaint.measureText(displayTime) + 12f * scale).coerceAtLeast(60f * scale)
+            val clockRight = overlayWidth - 8f * scale
+            clockPillRect.set(
+                clockRight - clockW,
+                footerCenterY - 8.5f * scale,
+                clockRight,
+                footerCenterY + 8.5f * scale
+            )
+            canvas.drawRoundRect(clockPillRect, 4f * scale, 4f * scale, footerClockPillBgPaint)
+            canvas.drawRoundRect(clockPillRect, 4f * scale, 4f * scale, footerClockPillBorderPaint)
+            canvas.drawText(
+                displayTime,
+                clockPillRect.centerX(),
+                footerCenterY + 3.2f * scale,
+                footerClockTextPaint
+            )
+        }
     }
 
     private fun _renderTeamRow(
@@ -868,7 +870,7 @@ class VolleyballScoreboardBitmapRenderer(
             val cleanBanner = banner.trim().uppercase()
             canvas.drawText(cleanBanner, b3BannerRect.centerX(), bannerCenterY, b3BannerTextPaint)
         } else {
-            val clockStr = if (clockText.isNotEmpty() && clockText != "00:00") "  •  $clockText" else ""
+            val clockStr = if (data.showMatchClock && clockText.isNotEmpty()) "  •  $clockText" else "  •  LIVE"
             val defaultBannerText = "SET ${data.currentSet}$clockStr"
             canvas.drawText(defaultBannerText, b3BannerRect.centerX(), bannerCenterY, b3BannerTextPaint)
         }
@@ -928,8 +930,10 @@ class VolleyballScoreboardBitmapRenderer(
         val setTxt = "SET ${data.currentSet} (${data.setsA}:${data.setsB})"
         canvas.drawText(setTxt, padX, footerY, cgFooterCyanPaint)
 
-        val clock = resolveClockText(data.matchClock)
-        canvas.drawText(clock, overlayWidth - padX, footerY, cgFooterClockPaint)
+        if (data.showMatchClock) {
+            val clock = resolveClockText(data.matchClock)
+            canvas.drawText(clock, overlayWidth - padX, footerY, cgFooterClockPaint)
+        }
     }
 
     private fun _renderMinimalist(data: VolleyballScoreboardData) {
@@ -958,8 +962,10 @@ class VolleyballScoreboardBitmapRenderer(
         val footerY = footerTop + (overlayHeight - footerTop) / 2f + 3f * scale
         canvas.drawText("SET ${data.currentSet}", padX, footerY, miniFooterTextPaint)
 
-        val clock = resolveClockText(data.matchClock)
-        canvas.drawText(clock, overlayWidth - padX, footerY, miniClockTextPaint)
+        if (data.showMatchClock) {
+            val clock = resolveClockText(data.matchClock)
+            canvas.drawText(clock, overlayWidth - padX, footerY, miniClockTextPaint)
+        }
     }
 
     private fun _renderBeachVolley(data: VolleyballScoreboardData) {
@@ -994,8 +1000,10 @@ class VolleyballScoreboardBitmapRenderer(
         val footerY = footerTop + (overlayHeight - footerTop) / 2f + 3f * scale
         canvas.drawText("SET ${data.currentSet}", padX, footerY, bvFooterGoldPaint)
 
-        val clock = resolveClockText(data.matchClock)
-        canvas.drawText(clock, overlayWidth - padX, footerY, bvFooterClockPaint)
+        if (data.showMatchClock) {
+            val clock = resolveClockText(data.matchClock)
+            canvas.drawText(clock, overlayWidth - padX, footerY, bvFooterClockPaint)
+        }
     }
 
     /**

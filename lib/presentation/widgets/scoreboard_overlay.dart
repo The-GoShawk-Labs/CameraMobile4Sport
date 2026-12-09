@@ -29,6 +29,7 @@ class ScoreboardOverlay extends StatelessWidget {
   final bool showServeIndicator;
   final String? activeSpecialEvent;
   final Duration? matchDuration;
+  final bool showMatchClock;
   final bool animate;
   final bool isStandaloneCard;
   final bool useThreeLetterAcronyms;
@@ -47,11 +48,15 @@ class ScoreboardOverlay extends StatelessWidget {
     this.showServeIndicator = true,
     this.activeSpecialEvent,
     this.matchDuration,
+    this.showMatchClock = false,
     this.animate = true,
     this.isStandaloneCard = false,
     this.useThreeLetterAcronyms = false,
     this.topOffset = 0.0,
   });
+
+  bool get _isClockVisible =>
+      showMatchClock || (matchDuration != null && matchDuration! > Duration.zero);
 
   String _formatMatchTime(Duration? duration) {
     if (duration != null) {
@@ -544,7 +549,7 @@ class ScoreboardOverlay extends StatelessWidget {
                     child: Text(
                       hasBanner
                           ? rawBanner!.trim().toUpperCase()
-                          : (displayClock != '00:00'
+                          : (_isClockVisible
                               ? 'SET ${session.currentSetNumber}  •  $displayClock'
                               : (session.tournamentName?.isNotEmpty == true
                                   ? session.tournamentName!.toUpperCase()
@@ -888,45 +893,47 @@ class ScoreboardOverlay extends StatelessWidget {
           // STREFA 3 (PRAWA, STAŁA SZEROKOŚĆ ~80px): CZAS MECZU W KAPSULE
           SizedBox(
             width: 80.0 * scale,
-            child: Align(
-              alignment: Alignment.centerRight,
-              child: Container(
-                padding: EdgeInsets.symmetric(
-                  horizontal: 5.0 * scale,
-                  vertical: 1.5 * scale,
-                ),
-                decoration: BoxDecoration(
-                  color: Colors.white,
-                  borderRadius: BorderRadius.circular(4.0 * scale),
-                  border: Border.all(
-                    color: const Color(0xFFCBD5E1),
-                    width: 0.8 * scale,
-                  ),
-                ),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Icon(
-                      Icons.timer_outlined,
-                      size: 10.0 * scale,
-                      color: const Color(0xFF0F172A),
-                    ),
-                    SizedBox(width: 3.0 * scale),
-                    Text(
-                      displayTime,
-                      style: TextStyle(
-                        fontFamily: 'Roboto',
-                        fontSize: 9.5 * scale,
-                        fontWeight: FontWeight.w800,
-                        color: const Color(0xFF0F172A),
-                        height: 1.1,
-                        fontFeatures: const [FontFeature.tabularFigures()],
+            child: _isClockVisible
+                ? Align(
+                    alignment: Alignment.centerRight,
+                    child: Container(
+                      padding: EdgeInsets.symmetric(
+                        horizontal: 5.0 * scale,
+                        vertical: 1.5 * scale,
+                      ),
+                      decoration: BoxDecoration(
+                        color: Colors.white,
+                        borderRadius: BorderRadius.circular(4.0 * scale),
+                        border: Border.all(
+                          color: const Color(0xFFCBD5E1),
+                          width: 0.8 * scale,
+                        ),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(
+                            Icons.timer_outlined,
+                            size: 10.0 * scale,
+                            color: const Color(0xFF0F172A),
+                          ),
+                          SizedBox(width: 3.0 * scale),
+                          Text(
+                            displayTime,
+                            style: TextStyle(
+                              fontFamily: 'Roboto',
+                              fontSize: 9.5 * scale,
+                              fontWeight: FontWeight.w800,
+                              color: const Color(0xFF0F172A),
+                              height: 1.1,
+                              fontFeatures: const [FontFeature.tabularFigures()],
+                            ),
+                          ),
+                        ],
                       ),
                     ),
-                  ],
-                ),
-              ),
-            ),
+                  )
+                : const SizedBox.shrink(),
           ),
         ],
       ),
@@ -1127,16 +1134,17 @@ class ScoreboardOverlay extends StatelessWidget {
                   ),
                 ),
               ),
-              Text(
-                displayClock,
-                style: TextStyle(
-                  fontSize: 9.5 * scale,
-                  fontWeight: FontWeight.w700,
-                  height: 1.1,
-                  color: Colors.white70,
-                  fontFeatures: const [FontFeature.tabularFigures()],
+              if (_isClockVisible)
+                Text(
+                  displayClock,
+                  style: TextStyle(
+                    fontSize: 9.5 * scale,
+                    fontWeight: FontWeight.w700,
+                    height: 1.1,
+                    color: Colors.white70,
+                    fontFeatures: const [FontFeature.tabularFigures()],
+                  ),
                 ),
-              ),
             ],
           ),
         ],
@@ -1306,16 +1314,17 @@ class ScoreboardOverlay extends StatelessWidget {
                   ),
                 ),
               ),
-              Text(
-                displayClock,
-                style: TextStyle(
-                  fontSize: 9.5 * scale,
-                  fontWeight: FontWeight.w700,
-                  height: 1.1,
-                  color: Colors.white70,
-                  fontFeatures: const [FontFeature.tabularFigures()],
+              if (_isClockVisible)
+                Text(
+                  displayClock,
+                  style: TextStyle(
+                    fontSize: 9.5 * scale,
+                    fontWeight: FontWeight.w700,
+                    height: 1.1,
+                    color: Colors.white70,
+                    fontFeatures: const [FontFeature.tabularFigures()],
+                  ),
                 ),
-              ),
             ],
           ),
         ],
@@ -1485,16 +1494,17 @@ class ScoreboardOverlay extends StatelessWidget {
                   ),
                 ),
               ),
-              Text(
-                displayClock,
-                style: TextStyle(
-                  fontSize: 9.5 * scale,
-                  fontWeight: FontWeight.w700,
-                  height: 1.1,
-                  color: Colors.white70,
-                  fontFeatures: const [FontFeature.tabularFigures()],
+              if (_isClockVisible)
+                Text(
+                  displayClock,
+                  style: TextStyle(
+                    fontSize: 9.5 * scale,
+                    fontWeight: FontWeight.w700,
+                    height: 1.1,
+                    color: Colors.white70,
+                    fontFeatures: const [FontFeature.tabularFigures()],
+                  ),
                 ),
-              ),
             ],
           ),
         ],

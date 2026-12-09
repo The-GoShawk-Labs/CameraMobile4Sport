@@ -1,4 +1,5 @@
 import 'dart:ui';
+import 'package:volleylive/domain/models/recording_result.dart';
 
 enum VideoResolution {
   res720p('720p HD', 1280, 720),
@@ -49,6 +50,7 @@ class CameraSettings {
   final double zoom;
   final double minZoomLevel;
   final double maxZoomLevel;
+  final bool hasUltraWide;
   final double exposureOffset;
   final double minExposureOffset;
   final double maxExposureOffset;
@@ -71,6 +73,7 @@ class CameraSettings {
     this.zoom = 1.0,
     this.minZoomLevel = 1.0,
     this.maxZoomLevel = 8.0,
+    this.hasUltraWide = true,
     this.exposureOffset = 0.0,
     this.minExposureOffset = -2.0,
     this.maxExposureOffset = 2.0,
@@ -94,6 +97,7 @@ class CameraSettings {
     double? zoom,
     double? minZoomLevel,
     double? maxZoomLevel,
+    bool? hasUltraWide,
     double? exposureOffset,
     double? minExposureOffset,
     double? maxExposureOffset,
@@ -118,6 +122,7 @@ class CameraSettings {
       zoom: zoom ?? this.zoom,
       minZoomLevel: minZoomLevel ?? this.minZoomLevel,
       maxZoomLevel: maxZoomLevel ?? this.maxZoomLevel,
+      hasUltraWide: hasUltraWide ?? this.hasUltraWide,
       exposureOffset: exposureOffset ?? this.exposureOffset,
       minExposureOffset: minExposureOffset ?? this.minExposureOffset,
       maxExposureOffset: maxExposureOffset ?? this.maxExposureOffset,
@@ -142,6 +147,7 @@ class CameraSettings {
     'zoom': zoom,
     'minZoomLevel': minZoomLevel,
     'maxZoomLevel': maxZoomLevel,
+    'hasUltraWide': hasUltraWide,
     'exposureOffset': exposureOffset,
     'minExposureOffset': minExposureOffset,
     'maxExposureOffset': maxExposureOffset,
@@ -181,6 +187,7 @@ class CameraSettings {
       zoom: (map['zoom'] as num?)?.toDouble() ?? 1.0,
       minZoomLevel: (map['minZoomLevel'] as num?)?.toDouble() ?? 1.0,
       maxZoomLevel: (map['maxZoomLevel'] as num?)?.toDouble() ?? 8.0,
+      hasUltraWide: map['hasUltraWide'] as bool? ?? true,
       exposureOffset: (map['exposureOffset'] as num?)?.toDouble() ?? 0.0,
       minExposureOffset: (map['minExposureOffset'] as num?)?.toDouble() ?? -2.0,
       maxExposureOffset: (map['maxExposureOffset'] as num?)?.toDouble() ?? 2.0,
@@ -210,4 +217,137 @@ class CameraSettings {
 }
 
 typedef CameraConfig = CameraSettings;
+
+/// Natywne możliwości sprzętowe aparatu smartfona odczytane z Camera2 API
+class NativeCameraCapabilities {
+  final double minZoom;
+  final double maxZoom;
+  final bool hasUltraWide;
+  final bool supportsVideoStabilization;
+  final bool supportsOpticalStabilization;
+  final double minExposureOffset;
+  final double maxExposureOffset;
+  final double exposureStep;
+  final bool supports1080p60;
+  final bool supports4k30;
+  final bool supports4k60;
+
+  const NativeCameraCapabilities({
+    this.minZoom = 1.0,
+    this.maxZoom = 8.0,
+    this.hasUltraWide = false,
+    this.supportsVideoStabilization = true,
+    this.supportsOpticalStabilization = false,
+    this.minExposureOffset = -2.0,
+    this.maxExposureOffset = 2.0,
+    this.exposureStep = 0.1,
+    this.supports1080p60 = true,
+    this.supports4k30 = true,
+    this.supports4k60 = false,
+  });
+
+  factory NativeCameraCapabilities.fromMap(Map<String, dynamic> map) {
+    return NativeCameraCapabilities(
+      minZoom: (map['minZoom'] as num?)?.toDouble() ?? 1.0,
+      maxZoom: (map['maxZoom'] as num?)?.toDouble() ?? 8.0,
+      hasUltraWide: map['hasUltraWide'] as bool? ?? false,
+      supportsVideoStabilization:
+          map['supportsVideoStabilization'] as bool? ?? true,
+      supportsOpticalStabilization:
+          map['supportsOpticalStabilization'] as bool? ?? false,
+      minExposureOffset: (map['minExposureOffset'] as num?)?.toDouble() ?? -2.0,
+      maxExposureOffset: (map['maxExposureOffset'] as num?)?.toDouble() ?? 2.0,
+      exposureStep: (map['exposureStep'] as num?)?.toDouble() ?? 0.1,
+      supports1080p60: map['supports1080p60'] as bool? ?? true,
+      supports4k30: map['supports4k30'] as bool? ?? true,
+      supports4k60: map['supports4k60'] as bool? ?? false,
+    );
+  }
+}
+
+/// Predefiniowane profile nagrywania meczu łączące tryb tablicy i natywne parametry kamery
+enum MatchRecordingPreset {
+  matchProgramFhd60(
+    id: 'match_program_fhd60',
+    label: 'Mecz z tablicą (1080p 60 FPS)',
+    shortLabel: 'Z tablicą 1080p60',
+    description:
+        'Wypalona tablica wyników na żywo, płynne 60 FPS i włączona stabilizacja.',
+    recordingType: RecordingType.programWithScoreboard,
+    resolution: VideoResolution.res1080p,
+    fps: VideoFps.fps60,
+    bitrateMbps: 12.0,
+    stabilizationEnabled: true,
+  ),
+  matchRawFhd60(
+    id: 'match_raw_fhd60',
+    label: 'Mecz bez tablicy (1080p 60 FPS)',
+    shortLabel: 'Bez tablicy 1080p60',
+    description:
+        'Czysty obraz z aparatu bez tablicy wyników w 1080p 60 FPS ze stabilizacją.',
+    recordingType: RecordingType.rawCamera,
+    resolution: VideoResolution.res1080p,
+    fps: VideoFps.fps60,
+    bitrateMbps: 12.0,
+    stabilizationEnabled: true,
+  ),
+  matchRaw4k30(
+    id: 'match_raw_4k30',
+    label: 'Mecz bez tablicy (4K Ultra HD)',
+    shortLabel: 'Bez tablicy 4K',
+    description:
+        'Maksymalna szczegółowość 4K (30 FPS) bez nakładki graficznej do późniejszego montażu.',
+    recordingType: RecordingType.rawCamera,
+    resolution: VideoResolution.res4k,
+    fps: VideoFps.fps30,
+    bitrateMbps: 20.0,
+    stabilizationEnabled: true,
+  ),
+  trainingEco720p30(
+    id: 'training_eco_720p30',
+    label: 'Trening / Oszczędny (720p 30 FPS)',
+    shortLabel: 'Eco 720p30',
+    description:
+        'Mniejszy rozmiar pliku i niższe zużycie baterii z wypaloną tablicą wyników.',
+    recordingType: RecordingType.programWithScoreboard,
+    resolution: VideoResolution.res720p,
+    fps: VideoFps.fps30,
+    bitrateMbps: 5.0,
+    stabilizationEnabled: true,
+  ),
+  dualBroadcast(
+    id: 'dual_broadcast',
+    label: 'Dual REC (RAW + Z tablicą)',
+    shortLabel: 'Dual 1080p30',
+    description:
+        'Równoległy zapis czystego pliku RAW oraz wersji z wypaloną tablicą wyników.',
+    recordingType: RecordingType.dual,
+    resolution: VideoResolution.res1080p,
+    fps: VideoFps.fps30,
+    bitrateMbps: 10.0,
+    stabilizationEnabled: true,
+  );
+
+  final String id;
+  final String label;
+  final String shortLabel;
+  final String description;
+  final RecordingType recordingType;
+  final VideoResolution resolution;
+  final VideoFps fps;
+  final double bitrateMbps;
+  final bool stabilizationEnabled;
+
+  const MatchRecordingPreset({
+    required this.id,
+    required this.label,
+    required this.shortLabel,
+    required this.description,
+    required this.recordingType,
+    required this.resolution,
+    required this.fps,
+    required this.bitrateMbps,
+    required this.stabilizationEnabled,
+  });
+}
 

@@ -434,14 +434,15 @@ class StreamConfig {
         : YouTubeLivePreset.fromId(presetId);
 
     var serverUrl = prefs.getString(prefKeyServerUrl) ?? defaultYouTubeRtmpUrl;
+    if (serverUrl.trim().isEmpty ||
+        serverUrl.trim() == 'rtmps://a.rtmps.youtube.com/live2') {
+      serverUrl = defaultYouTubeRtmpUrl;
+    }
     final credRef = prefs.getString(prefKeyCredRef) ?? '';
     var directKey = prefs.getString(prefKeyDirectStreamKey) ?? '';
-    if (directKey.trim().isEmpty && credRef.trim().isEmpty) {
+    final isYouTubeUrl = serverUrl.toLowerCase().contains('youtube.com');
+    if (directKey.trim().isEmpty && credRef.trim().isEmpty && isYouTubeUrl) {
       directKey = defaultYouTubeStreamKey;
-      if (serverUrl.trim().isEmpty ||
-          serverUrl.trim() == 'rtmps://a.rtmps.youtube.com/live2') {
-        serverUrl = defaultYouTubeRtmpUrl;
-      }
     }
     final width = isLegacyDefault
         ? preset.width

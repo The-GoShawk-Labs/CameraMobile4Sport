@@ -59,6 +59,20 @@ void main() {
 
       streamer.dispose();
     });
+
+    test('PhoneAStatusSyncPayload preserves zoom and zoom range fields', () {
+      const status = PhoneAStatusSyncPayload(
+        isRecording: true,
+        isStreaming: false,
+        zoom: 0.6,
+        minZoomLevel: 0.6,
+        maxZoomLevel: 10.0,
+      );
+      final parsed = PhoneAStatusSyncPayload.fromMap(status.toMap());
+      expect(parsed.zoom, 0.6);
+      expect(parsed.minZoomLevel, 0.6);
+      expect(parsed.maxZoomLevel, 10.0);
+    });
   });
 
   group('ScorerCameraQuickStrip Mic Control Widget Tests', () {

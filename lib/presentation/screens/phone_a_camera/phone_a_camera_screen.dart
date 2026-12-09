@@ -59,6 +59,7 @@ class _PhoneACameraScreenState extends State<PhoneACameraScreen>
   StreamingState _lastPhoneAStreamingState = StreamingState.idle;
   String? _lastBurnedSignature;
   String? _lastStatusSyncSignature;
+  ScoreUpdatePayload? _lastAppliedScorePayload;
   bool _isBatteryOptIgnored = true;
   bool _dismissedBatteryBanner = false;
 
@@ -96,6 +97,8 @@ class _PhoneACameraScreenState extends State<PhoneACameraScreen>
         sessionStream: match.sessionStream,
         matchClockStream: match.matchClockStream,
         initialMatchClock: match.formattedMatchDuration,
+        initialShowMatchClock: match.shouldShowScoreboardClock,
+        isMatchClockVisible: () => match.shouldShowScoreboardClock,
       );
       final isNativeActive = NativeStreamBurnerBridge().isStreaming ||
           NativeStreamBurnerBridge().isRecording ||
@@ -339,7 +342,8 @@ class _PhoneACameraScreenState extends State<PhoneACameraScreen>
         '${streamer.isOverlayVisible}:${streamer.config.serverUrl}:${streamer.config.preset.id}:'
         '${streamer.config.width}x${streamer.config.height}:${streamer.config.isAudioMuted}:'
         '${streamer.config.isLocalProgramRecordingEnabled}:$hasStreamKey:${streamer.maskedStreamKey}:'
-        '${errorMsg ?? ""}';
+        '${camera.settings.zoom.toStringAsFixed(2)}:${camera.settings.minZoomLevel.toStringAsFixed(2)}:'
+        '${camera.settings.maxZoomLevel.toStringAsFixed(2)}:${camera.settings.hasUltraWide}:${errorMsg ?? ""}';
     if (!force && _lastStatusSyncSignature == sig) return;
     _lastStatusSyncSignature = sig;
 
@@ -365,6 +369,10 @@ class _PhoneACameraScreenState extends State<PhoneACameraScreen>
           hasStreamKey: hasStreamKey,
           maskedStreamKey: streamer.maskedStreamKey,
           streamKey: streamer.config.streamKey,
+          zoom: camera.settings.zoom,
+          minZoomLevel: camera.settings.minZoomLevel,
+          maxZoomLevel: camera.settings.maxZoomLevel,
+          hasUltraWide: camera.settings.hasUltraWide,
         ),
       ),
     );
@@ -1015,16 +1023,19 @@ class _PhoneACameraScreenState extends State<PhoneACameraScreen>
     final streamer = context.watch<StreamerProvider>();
     final p2p = context.watch<P2PConnectionProvider>();
 
-    // Synchronizuj wynik odebrany po P2P z Phone B jeśli dostępny
+    // Synchronizuj wynik i stan zegara odebrany po P2P z Phone B jeśli dostępny
     if (p2p.lastReceivedScore != null) {
       final s = p2p.lastReceivedScore!;
-      if (s.pointsA != match.session.currentSetPointsA ||
-          s.pointsB != match.session.currentSetPointsB ||
-          s.setsA != match.session.setsA ||
-          s.setsB != match.session.setsB) {
+      if (!identical(s, _lastAppliedScorePayload)) {
+        _lastAppliedScorePayload = s;
         WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (!mounted) return;
           match.syncFromScorePayload(s);
-          streamer.updateMatchSession(match.session);
+          streamer.updateMatchSession(
+            match.session,
+            matchClock: match.formattedMatchDuration,
+            showMatchClock: match.shouldShowScoreboardClock,
+          );
           if (!NativeStreamBurnerBridge().isStreaming &&
               !NativeStreamBurnerBridge().isRecording) {
             _scoreboardBurner.captureAndPush(force: true);
@@ -1047,6 +1058,7 @@ class _PhoneACameraScreenState extends State<PhoneACameraScreen>
               '${match.session.currentSetPointsA}:${match.session.currentSetPointsB}:'
               '${match.session.setsA}:${match.session.setsB}:'
               '${match.session.currentSetNumber}:${match.session.currentServer.name}:'
+              '${match.formattedMatchDuration}:${match.shouldShowScoreboardClock}:'
               '${streamer.scoreboardStyle.name}:${streamer.config.anchorPosition.name}:$isLandscape';
           if (_lastBurnedSignature != burnSignature) {
             _lastBurnedSignature = burnSignature;
@@ -1112,6 +1124,7 @@ class _PhoneACameraScreenState extends State<PhoneACameraScreen>
                         showServeIndicator: streamer.showServeIndicator,
                         activeSpecialEvent: match.activeSpecialEvent,
                         matchDuration: match.matchDuration,
+                        showMatchClock: match.shouldShowScoreboardClock,
                         useThreeLetterAcronyms: streamer.useThreeLetterAcronyms,
                         animate: false,
                       ),
@@ -1148,6 +1161,7 @@ class _PhoneACameraScreenState extends State<PhoneACameraScreen>
                       showServeIndicator: streamer.showServeIndicator,
                       activeSpecialEvent: match.activeSpecialEvent,
                       matchDuration: match.matchDuration,
+                      showMatchClock: match.shouldShowScoreboardClock,
                       useThreeLetterAcronyms: streamer.useThreeLetterAcronyms,
                       topOffset: MediaQuery.paddingOf(context).top +
                           (isLandscape ? 44.0 : 56.0),
@@ -2965,6 +2979,15 @@ class _PhoneACameraScreenState extends State<PhoneACameraScreen>
   }
 
   Widget _buildLensSwitcher(BuildContext context, CameraProvider camera) {
+    final minZoom = camera.settings.minZoomLevel;
+    final maxZoom = camera.settings.maxZoomLevel;
+    final hasUltraWide = camera.settings.hasUltraWide || minZoom < 1.0;
+    final ultraWideValue = minZoom < 1.0 ? minZoom : 0.5;
+    final availableLenses = CameraLens.values.where((lens) {
+      if (lens == CameraLens.ultraWide) return hasUltraWide;
+      if (lens == CameraLens.telephoto) return maxZoom >= 2.0;
+      return true;
+    }).toList();
     return Container(
       decoration: BoxDecoration(
         color: AppTheme.surfaceCard,
@@ -2972,9 +2995,17 @@ class _PhoneACameraScreenState extends State<PhoneACameraScreen>
       ),
       child: Row(
         mainAxisSize: MainAxisSize.min,
-        children: CameraLens.values.map((lens) {
+        children: availableLenses.map((lens) {
+          final targetZoom = lens == CameraLens.ultraWide
+              ? ultraWideValue
+              : lens.zoomRatio;
           final isSelected = camera.settings.lens == lens &&
-              (camera.settings.zoom - lens.zoomRatio).abs() < 0.2;
+              (camera.settings.zoom - targetZoom).abs() < 0.2;
+          final label = lens == CameraLens.ultraWide
+              ? '${ultraWideValue.toStringAsFixed(1)}x'
+              : lens == CameraLens.wide
+                  ? '1x'
+                  : '2x';
           return GestureDetector(
             onTap: () => camera.setLens(lens),
             child: Container(
@@ -2984,7 +3015,7 @@ class _PhoneACameraScreenState extends State<PhoneACameraScreen>
                 borderRadius: BorderRadius.circular(14),
               ),
               child: Text(
-                lens == CameraLens.ultraWide ? '0.5x' : lens == CameraLens.wide ? '1x' : '2x',
+                label,
                 style: TextStyle(
                   fontSize: 11,
                   fontWeight: FontWeight.bold,
