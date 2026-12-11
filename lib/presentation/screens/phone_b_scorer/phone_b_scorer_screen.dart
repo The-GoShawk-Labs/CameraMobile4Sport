@@ -18,6 +18,7 @@ import 'package:volleylive/presentation/providers/camera_provider.dart';
 import 'package:volleylive/presentation/providers/match_provider.dart';
 import 'package:volleylive/presentation/providers/p2p_connection_provider.dart';
 import 'package:volleylive/presentation/providers/streamer_provider.dart';
+import 'package:volleylive/presentation/providers/youtube_broadcast_provider.dart';
 import 'package:volleylive/domain/services/native_stream_burner_bridge.dart';
 import 'package:volleylive/domain/services/video_overlay_burner_service.dart';
 import 'package:volleylive/presentation/services/program_widget_capture.dart';
@@ -33,6 +34,7 @@ import 'package:volleylive/presentation/widgets/recovery_banner.dart';
 import 'package:volleylive/presentation/widgets/scorer_unified_controls.dart';
 import 'package:volleylive/presentation/widgets/scoreboard_overlay.dart';
 import 'package:volleylive/presentation/widgets/tactile_score_pad.dart';
+import 'package:volleylive/presentation/widgets/youtube_live_session_banner.dart';
 
 class PhoneBScorerScreen extends StatefulWidget {
   const PhoneBScorerScreen({super.key});
@@ -721,6 +723,14 @@ class _PhoneBScorerScreenState extends State<PhoneBScorerScreen>
         context.read<CameraProvider>().isCameraInitialized;
   }
 
+  YouTubeBroadcastProvider? _maybeReadYouTube(BuildContext context) {
+    try {
+      return Provider.of<YouTubeBroadcastProvider>(context, listen: false);
+    } on ProviderNotFoundException {
+      return null;
+    }
+  }
+
   Future<void> _onToggleLiveStream(
     BuildContext context,
     StreamerProvider streamer,
@@ -728,6 +738,7 @@ class _PhoneBScorerScreenState extends State<PhoneBScorerScreen>
   ) async {
     final p2p = context.read<P2PConnectionProvider>();
     final camera = context.read<CameraProvider>();
+    final yt = _maybeReadYouTube(context);
     final isPortrait =
         MediaQuery.orientationOf(context) == Orientation.portrait;
 
@@ -737,12 +748,17 @@ class _PhoneBScorerScreenState extends State<PhoneBScorerScreen>
           p2p.isRemoteStreamLive || p2p.isRemoteStreamConnecting;
       if (isRemoteLive) {
         await p2p.sendCommandStream(action: 'stop');
+        yt?.markStreamPaused();
         if (context.mounted) {
           ScaffoldMessenger.of(context).hideCurrentSnackBar();
           ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(
-              content: Text('Wysłano komendę STOP LIVE do kamery Phone A.'),
-              duration: Duration(seconds: 2),
+            SnackBar(
+              content: Text(
+                (yt?.hasOpenBroadcast ?? false)
+                    ? 'Zatrzymano wysyłanie strumienia na Phone A (transmisja YouTube pozostaje otwarta).'
+                    : 'Wysłano komendę STOP LIVE do kamery Phone A.',
+              ),
+              duration: const Duration(seconds: 2),
             ),
           );
         }
@@ -789,6 +805,7 @@ class _PhoneBScorerScreenState extends State<PhoneBScorerScreen>
         action: 'start',
         config: configWithResolvedKey,
       );
+      yt?.markStreamStarted();
       if (context.mounted) {
         ScaffoldMessenger.of(context).hideCurrentSnackBar();
         ScaffoldMessenger.of(context).showSnackBar(
@@ -813,6 +830,7 @@ class _PhoneBScorerScreenState extends State<PhoneBScorerScreen>
         matchSession: match.session,
         isPortrait: isPortrait,
       );
+      yt?.markStreamPaused();
       _programCapture.stop();
       if (p2p.currentRole == DeviceRole.singlePhoneAllInOne &&
           !camera.isCameraInitialized &&
@@ -855,6 +873,9 @@ class _PhoneBScorerScreenState extends State<PhoneBScorerScreen>
       matchSession: match.session,
       isPortrait: isPortrait,
     );
+    if (started) {
+      yt?.markStreamStarted();
+    }
     if (!started && context.mounted) {
       if (p2p.currentRole == DeviceRole.singlePhoneAllInOne &&
           !camera.isCameraInitialized &&
@@ -1416,6 +1437,16 @@ class _PhoneBScorerScreenState extends State<PhoneBScorerScreen>
                     if (!_isBatteryOptIgnored && !_dismissedBatteryBanner)
                       _buildBatteryOptimizationBanner(),
 
+                    // PASEK AKTYWNEJ SESJI YOUTUBE LIVE W LANDSCAPE (KROKI 4 -> 5 -> 6 -> 7)
+                    YouTubeLiveSessionBanner(
+                      isStreamLive: hud.isLive,
+                      compact: true,
+                      onStartOrResumeStream: () =>
+                          _onToggleLiveStream(context, streamer, match),
+                      onStopStreamOnly: () =>
+                          _onToggleLiveStream(context, streamer, match),
+                    ),
+
                     // 3. WIDOK STRUMIENIA WIDEO (16:9 Z TABLICĄ WYNIKÓW, BEZ KOLIZJI PRZYCISKÓW)
                     if (_isControlsHidden)
                       Expanded(
@@ -1480,6 +1511,16 @@ class _PhoneBScorerScreenState extends State<PhoneBScorerScreen>
                           _onToggleMatchTimer(context, match, p2p),
                       onResetMatchTimer: () =>
                           _onResetMatchTimer(context, match, p2p),
+                    ),
+
+                    // PASEK AKTYWNEJ SESJI YOUTUBE LIVE (KROKI 4 -> 5 -> 6 -> 7)
+                    YouTubeLiveSessionBanner(
+                      isStreamLive: hud.isLive,
+                      compact: false,
+                      onStartOrResumeStream: () =>
+                          _onToggleLiveStream(context, streamer, match),
+                      onStopStreamOnly: () =>
+                          _onToggleLiveStream(context, streamer, match),
                     ),
 
                     // 6. KOKPIT SĘDZIEGO (PŁYNNIE CHOWANY / ROZWIJANY)
@@ -1576,6 +1617,16 @@ class _PhoneBScorerScreenState extends State<PhoneBScorerScreen>
 
                     if (!_isBatteryOptIgnored && !_dismissedBatteryBanner)
                       _buildBatteryOptimizationBanner(),
+
+                    // PASEK AKTYWNEJ SESJI YOUTUBE LIVE W LANDSCAPE (KROKI 4 -> 5 -> 6 -> 7)
+                    YouTubeLiveSessionBanner(
+                      isStreamLive: hud.isLive,
+                      compact: true,
+                      onStartOrResumeStream: () =>
+                          _onToggleLiveStream(context, streamer, match),
+                      onStopStreamOnly: () =>
+                          _onToggleLiveStream(context, streamer, match),
+                    ),
 
                     // 2. ZUNIFIKOWANY SPLIT-VIEW LANDSCAPE (LEWO: PiP + KAMERA | PRAWO: PEŁNY KOKPIT)
                     Expanded(

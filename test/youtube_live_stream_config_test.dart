@@ -9,6 +9,7 @@ import 'package:volleylive/domain/services/native_stream_burner_bridge.dart';
 import 'package:volleylive/domain/services/streaming_service.dart';
 import 'package:volleylive/domain/services/video_overlay_burner_service.dart';
 import 'package:volleylive/presentation/providers/streamer_provider.dart';
+import 'package:volleylive/presentation/providers/youtube_broadcast_provider.dart';
 import 'package:volleylive/presentation/screens/settings/stream_settings_modal.dart';
 
 void main() {
@@ -328,6 +329,36 @@ void main() {
           find.textContaining('Walidacja sprzętowa enkodera'),
           findsOneWidget,
         );
+      },
+    );
+
+    testWidgets(
+      'Renders SportCam 2-tab switcher (YouTube Live / Własny RTMP) when YouTubeBroadcastProvider is present',
+      (tester) async {
+        await tester.pumpWidget(
+          MaterialApp(
+            home: MultiProvider(
+              providers: [
+                ChangeNotifierProvider(create: (_) => StreamerProvider()),
+                ChangeNotifierProvider(create: (_) => YouTubeBroadcastProvider()),
+              ],
+              child: const Scaffold(body: StreamSettingsModal()),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        expect(find.text('YouTube Live'), findsWidgets);
+        expect(find.text('Własny RTMP / OBS'), findsOneWidget);
+        expect(
+          find.textContaining('Wymagana lokalna konfiguracja OAuth'),
+          findsOneWidget,
+        );
+
+        // Przełączenie na zakładkę ręcznego RTMP odsłania pole klucza
+        await tester.tap(find.text('Własny RTMP / OBS'));
+        await tester.pumpAndSettle();
+        expect(find.text('Klucz Transmisji (Stream Key)'), findsOneWidget);
       },
     );
 

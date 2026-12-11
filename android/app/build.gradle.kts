@@ -28,6 +28,9 @@ android {
         targetSdk = flutter.targetSdkVersion
         versionCode = flutter.versionCode
         versionName = flutter.versionName
+        // Public package name used as RFC 8252 custom redirect scheme for Chrome Custom Tabs OAuth (PKCE).
+        // Zero Google Client IDs or secrets are stored in Android build files.
+        manifestPlaceholders["appAuthRedirectScheme"] = "com.goshawk.volleylive.volleylive"
     }
 
     buildTypes {

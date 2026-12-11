@@ -7,6 +7,7 @@ import 'package:volleylive/presentation/providers/court_statistician_provider.da
 import 'package:volleylive/presentation/providers/match_provider.dart';
 import 'package:volleylive/presentation/providers/p2p_connection_provider.dart';
 import 'package:volleylive/presentation/providers/streamer_provider.dart';
+import 'package:volleylive/presentation/providers/youtube_broadcast_provider.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
@@ -25,6 +26,7 @@ class VolleyLiveApp extends StatelessWidget {
         ChangeNotifierProvider(create: (_) => CameraProvider()),
         ChangeNotifierProvider(create: (_) => StreamerProvider()),
         ChangeNotifierProvider(create: (_) => CourtStatisticianProvider()),
+        ChangeNotifierProvider(create: (_) => YouTubeBroadcastProvider()),
       ],
       child: MaterialApp.router(
         title: 'VolleyLive Analytics',

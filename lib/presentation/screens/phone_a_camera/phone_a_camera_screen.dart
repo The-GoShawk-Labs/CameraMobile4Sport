@@ -21,6 +21,7 @@ import 'package:volleylive/presentation/providers/camera_provider.dart';
 import 'package:volleylive/presentation/providers/match_provider.dart';
 import 'package:volleylive/presentation/providers/p2p_connection_provider.dart';
 import 'package:volleylive/presentation/providers/streamer_provider.dart';
+import 'package:volleylive/presentation/providers/youtube_broadcast_provider.dart';
 import 'package:volleylive/presentation/screens/settings/scoreboard_customizer_modal.dart';
 import 'package:volleylive/presentation/screens/settings/stream_settings_modal.dart';
 import 'package:volleylive/presentation/screens/settings/video_settings_modal.dart';
@@ -31,6 +32,7 @@ import 'package:volleylive/presentation/widgets/recovery_banner.dart';
 import 'package:volleylive/presentation/widgets/recording_summary_dialog.dart';
 import 'package:volleylive/presentation/widgets/scoreboard_overlay.dart';
 import 'package:volleylive/presentation/widgets/sports_ui_components.dart';
+import 'package:volleylive/presentation/widgets/youtube_live_session_banner.dart';
 
 class PhoneACameraScreen extends StatefulWidget {
   const PhoneACameraScreen({super.key});
@@ -368,7 +370,6 @@ class _PhoneACameraScreenState extends State<PhoneACameraScreen>
               streamer.config.isLocalProgramRecordingEnabled,
           hasStreamKey: hasStreamKey,
           maskedStreamKey: streamer.maskedStreamKey,
-          streamKey: streamer.config.streamKey,
           zoom: camera.settings.zoom,
           minZoomLevel: camera.settings.minZoomLevel,
           maxZoomLevel: camera.settings.maxZoomLevel,
@@ -648,10 +649,19 @@ class _PhoneACameraScreenState extends State<PhoneACameraScreen>
     return '$hours:$minutes:$seconds';
   }
 
+  YouTubeBroadcastProvider? _maybeReadYouTube(BuildContext context) {
+    try {
+      return Provider.of<YouTubeBroadcastProvider>(context, listen: false);
+    } on ProviderNotFoundException {
+      return null;
+    }
+  }
+
   Future<void> _onToggleLiveTransmission(BuildContext context, CameraProvider camera) async {
     final p2p = context.read<P2PConnectionProvider>();
     final streamer = context.read<StreamerProvider>();
     final match = context.read<MatchProvider>();
+    final yt = _maybeReadYouTube(context);
     const isPortrait = false; // Wymuszenie orientacji poziomej (16:9 Landscape) dla strumienia RTMP
     final isLive =
         streamer.streamingState == StreamingState.live ||
@@ -666,6 +676,7 @@ class _PhoneACameraScreenState extends State<PhoneACameraScreen>
             matchSession: match.session,
             isPortrait: isPortrait,
           );
+          yt?.markStreamPaused();
           if (!camera.isCameraInitialized && !camera.isSimulationMode) {
             await camera.initializeCamera();
           }
@@ -678,13 +689,16 @@ class _PhoneACameraScreenState extends State<PhoneACameraScreen>
         if (streamer.config.serverUrl.trim().isEmpty ||
             (streamer.config.requiresStreamKey && streamKey.isEmpty)) {
           if (!context.mounted) return;
-          showModalBottomSheet(
+          final shouldStart = await showModalBottomSheet<bool>(
             context: context,
             backgroundColor: Colors.transparent,
             isScrollControlled: true,
             useRootNavigator: true,
             builder: (_) => const StreamSettingsModal(),
           );
+          if (shouldStart == true && context.mounted) {
+            await _onToggleLiveTransmission(context, camera);
+          }
           return;
         }
         await streamer.ensurePreviewTextureId();
@@ -696,7 +710,9 @@ class _PhoneACameraScreenState extends State<PhoneACameraScreen>
           matchSession: match.session,
           isPortrait: isPortrait,
         );
-        if (!started && !camera.isCameraInitialized && !camera.isSimulationMode) {
+        if (started) {
+          yt?.markStreamStarted();
+        } else if (!camera.isCameraInitialized && !camera.isSimulationMode) {
           await camera.initializeCamera();
         }
       } finally {
@@ -1103,6 +1119,24 @@ class _PhoneACameraScreenState extends State<PhoneACameraScreen>
                   position: _focusTapPosition!,
                   isLocked: camera.settings.isFocusLocked,
                 ),
+
+              // PASEK AKTYWNEJ SESJI YOUTUBE LIVE (KROKI 4 -> 5 -> 6 -> 7)
+              Positioned(
+                top: MediaQuery.paddingOf(context).top + 58,
+                left: 8,
+                right: 8,
+                child: YouTubeLiveSessionBanner(
+                  isStreamLive:
+                      streamer.streamingState == StreamingState.live ||
+                      streamer.streamingState == StreamingState.connecting ||
+                      streamer.streamingState == StreamingState.reconnecting,
+                  compact: true,
+                  onStartOrResumeStream: () =>
+                      _onToggleLiveTransmission(context, camera),
+                  onStopStreamOnly: () =>
+                      _onToggleLiveTransmission(context, camera),
+                ),
+              ),
 
               // DEDYKOWANY WIDGET WYPALANIA DO STRUMIENIA WIDEO (NATIVE STREAM BURNER)
               // Karta tablicy wynikowej o proporcjach ~2.8:1 renderowana do tekstury OpenGL

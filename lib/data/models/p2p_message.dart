@@ -302,7 +302,7 @@ class P2PMessage {
       type: P2PMessageType.updateStreamConfig,
       senderRole: senderRole,
       timestamp: DateTime.now().millisecondsSinceEpoch,
-      payload: config.toMap(),
+      payload: config.toMap(includeStreamKey: true),
     );
   }
 
@@ -319,7 +319,7 @@ class P2PMessage {
       payload: {
         'action': action,
         'isStreaming': action == 'start',
-        if (config != null) 'config': config.toMap(),
+        if (config != null) 'config': config.toMap(includeStreamKey: true),
       },
     );
   }
@@ -556,7 +556,7 @@ class PhoneAStatusSyncPayload {
       'isLocalProgramRecordingEnabled': isLocalProgramRecordingEnabled,
     'hasStreamKey': hasStreamKey,
     if (maskedStreamKey != null) 'maskedStreamKey': maskedStreamKey,
-    if (streamKey != null) 'streamKey': streamKey,
+    // SEC-1: Nigdy nie odsyłaj jawnego klucza strumienia w pakietach statusu P2P.
     if (zoom != null) 'zoom': zoom,
     if (minZoomLevel != null) 'minZoomLevel': minZoomLevel,
     if (maxZoomLevel != null) 'maxZoomLevel': maxZoomLevel,

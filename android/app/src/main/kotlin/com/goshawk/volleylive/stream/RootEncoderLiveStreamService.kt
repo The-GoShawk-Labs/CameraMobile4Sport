@@ -484,9 +484,10 @@ class RootEncoderLiveStreamService(
                 executeStartStreamInternal(reachableEndpoint)
                 onSuccess()
             } catch (e: Exception) {
-                Log.e(TAG, "startStream failed: ${e.message}", e)
+                val safeMsg = sanitizeForLogs(e.message)
+                Log.e(TAG, "startStream failed: $safeMsg")
                 hasTerminalError = true
-                val msg = e.message ?: "Błąd uruchomienia enkodera sprzętowego RootEncoder"
+                val msg = safeMsg.ifBlank { "Błąd uruchomienia enkodera sprzętowego RootEncoder" }
                 onStatusEvent?.invoke("ERROR", mapOf("error" to msg))
                 onError(msg)
             }
@@ -1911,6 +1912,15 @@ class RootEncoderLiveStreamService(
         }
     }
 
+    private fun sanitizeForLogs(message: String?): String {
+        if (message.isNullOrBlank()) return ""
+        return message
+            .replace(Regex("""(rtmps?://[^\s/]+/(?:live2|rtmp|live)/)([^\s/?#"]+)""", RegexOption.IGNORE_CASE), "$1[REDACTED]")
+            .replace(Regex("""\b[a-z0-9]{4}(?:-[a-z0-9]{4}){3,4}\b""", RegexOption.IGNORE_CASE), "[REDACTED]")
+            .replace(Regex("""Bearer\s+[A-Za-z0-9\-._~+/]+=*""", RegexOption.IGNORE_CASE), "Bearer [REDACTED]")
+            .replace(Regex("""ya29\.[A-Za-z0-9\-._~+/]+"""), "[REDACTED]")
+    }
+
     /**
      * Resolves RTMP/RTMPS endpoints to a reachable IPv4 address so Android routers with
      * broken or local-only IPv6 advertisements do not fail Ktor SocketChannel with ENETUNREACH.
@@ -1919,7 +1929,7 @@ class RootEncoderLiveStreamService(
         val uri = try {
             URI(endpoint.trim())
         } catch (e: Exception) {
-            Log.w(TAG, "URI parse skipped for endpoint: ${e.message}")
+            Log.w(TAG, "URI parse skipped for endpoint: ${sanitizeForLogs(e.message)}")
             return endpoint
         }
         val scheme = uri.scheme?.lowercase() ?: return endpoint
@@ -1949,30 +1959,9 @@ class RootEncoderLiveStreamService(
             return endpoint
         }
 
-        // For rtmps:// check if Ktor's default InetAddress.getByName(host) route is reachable on port 443.
-        val defaultReachable = try {
-            val defaultAddr = InetAddress.getByName(host)
-            isTcpReachable(defaultAddr, port)
-        } catch (_: Exception) {
-            false
-        }
-        if (defaultReachable) {
-            return endpoint
-        }
-
-        val rtmpFallbackHost = when {
-            host.equals("a.rtmps.youtube.com", ignoreCase = true) -> "a.rtmp.youtube.com"
-            host.equals("b.rtmps.youtube.com", ignoreCase = true) -> "b.rtmp.youtube.com"
-            else -> host
-        }
-        val rtmpIpv4Candidates = resolveHostCandidates(rtmpFallbackHost).filterIsInstance<Inet4Address>()
-        val reachableRtmpIp = findFirstReachableIp(rtmpIpv4Candidates, 1935)
-            ?: rtmpIpv4Candidates.firstOrNull()?.hostAddress
-        if (!reachableRtmpIp.isNullOrBlank()) {
-            val fallbackUrl = "rtmp://$reachableRtmpIp:1935$suffix"
-            Log.w(TAG, "RTMPS $host:$port unreachable (IPv6/network); switching to IPv4 RTMP $reachableRtmpIp:1935")
-            return fallbackUrl
-        }
+        // SEC-3: Dla szyfrowanego RTMPS (TLS) NIGDY nie wykonuj cichego downgrade'u do jawnego RTMP.
+        // Zachowujemy oryginalny hostname, aby weryfikacja certyfikatu TLS (SNI) działała poprawnie.
+        return endpoint
         return endpoint
     }
 
@@ -2061,14 +2050,15 @@ class RootEncoderLiveStreamService(
     }
 
     override fun onConnectionFailed(reason: String) {
-        Log.e(TAG, "RTMP connection failed: $reason")
+        val safeReason = sanitizeForLogs(reason)
+        Log.e(TAG, "RTMP connection failed: $safeReason")
         isStreamingActive = false
         stopKeyframeTimer()
         if (isReconfiguring) {
-            Log.i(TAG, "onConnectionFailed suppressed during reconfigureStream: $reason")
+            Log.i(TAG, "onConnectionFailed suppressed during reconfigureStream: $safeReason")
             return
         }
-        scheduleReconnect(reason)
+        scheduleReconnect(safeReason)
     }
 
     private fun scheduleReconnect(reason: String, immediateDelayMs: Long? = null) {
@@ -2110,19 +2100,8 @@ class RootEncoderLiveStreamService(
                 delay(delayMs)
                 if (!isUserStopped && !hasTerminalError && !isReconfiguring) {
                     try {
-                        val isNetworkError = reason.contains("unreachable", ignoreCase = true) ||
-                            reason.contains("network", ignoreCase = true) ||
-                            reason.contains("route", ignoreCase = true) ||
-                            reason.contains("timeout", ignoreCase = true)
-                        val candidateBase = if (isNetworkError && endpoint.startsWith("rtmps://", ignoreCase = true)) {
-                            endpoint
-                                .replaceFirst("rtmps://", "rtmp://", ignoreCase = true)
-                                .replace("a.rtmps.youtube.com", "a.rtmp.youtube.com", ignoreCase = true)
-                                .replace("b.rtmps.youtube.com", "b.rtmp.youtube.com", ignoreCase = true)
-                        } else {
-                            endpoint
-                        }
-                        val resolvedEndpoint = resolveReachableEndpointUrl(candidateBase)
+                        // SEC-3: Ponawiaj połączenie z zachowaniem pierwotnego protokołu (bez downgrade'u rtmps -> rtmp).
+                        val resolvedEndpoint = resolveReachableEndpointUrl(endpoint)
                         lastEndpointUrl = resolvedEndpoint
                         executeStartStreamInternal(resolvedEndpoint)
                     } catch (e: Exception) {

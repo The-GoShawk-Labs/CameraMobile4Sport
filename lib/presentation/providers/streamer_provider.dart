@@ -127,15 +127,62 @@ class StreamerProvider extends ChangeNotifier {
   }
 
   Future<void> saveStreamKey(String rawStreamKey) async {
-    if (rawStreamKey.trim().isEmpty) return;
+    final trimmed = rawStreamKey.trim();
+    if (trimmed.isEmpty) {
+      await clearStreamKey();
+      return;
+    }
+    final existingRef = _config.credentialReference.trim();
     final ref = await SecureStorageService.storeCredential(
-      credentialValue: rawStreamKey.trim(),
+      credentialValue: trimmed,
+      preferredRef: existingRef.isNotEmpty ? existingRef : null,
     );
     _config = _config.copyWith(
       credentialReference: ref,
-      streamKey: rawStreamKey.trim(),
+      streamKey: '',
     );
     _destination = _destination.copyWith(credentialReference: ref);
+    _maskedStreamKey = SecureStorageService.maskCredential(ref);
+    await _config.saveToPreferences();
+    notifyListeners();
+  }
+
+  Future<void> clearStreamKey() async {
+    final existingRef = _config.credentialReference.trim();
+    if (existingRef.isNotEmpty) {
+      await SecureStorageService.deleteCredential(existingRef);
+    }
+    _config = _config.copyWith(
+      credentialReference: '',
+      streamKey: '',
+    );
+    _destination = _destination.copyWith(credentialReference: '');
+    _maskedStreamKey = 'Brak klucza';
+    await _config.saveToPreferences();
+    notifyListeners();
+  }
+
+  /// Atomowo zapisuje punkt docelowy RTMPS oraz jednorazowy klucz strumienia
+  /// pobrany z YouTube Live Streaming API bezpośrednio w sprzętowym Keystore.
+  Future<void> applyYouTubeBroadcastTarget({
+    required String serverUrl,
+    required String streamKey,
+  }) async {
+    final trimmedUrl = serverUrl.trim();
+    final trimmedKey = streamKey.trim();
+    if (trimmedUrl.isEmpty || trimmedKey.isEmpty) return;
+
+    final existingRef = _config.credentialReference.trim();
+    final ref = await SecureStorageService.storeCredential(
+      credentialValue: trimmedKey,
+      preferredRef: existingRef.isNotEmpty ? existingRef : null,
+    );
+    _config = _config.copyWith(
+      serverUrl: trimmedUrl,
+      credentialReference: ref,
+      streamKey: '',
+    );
+    _destination = _config.toStreamingDestination();
     _maskedStreamKey = SecureStorageService.maskCredential(ref);
     await _config.saveToPreferences();
     notifyListeners();

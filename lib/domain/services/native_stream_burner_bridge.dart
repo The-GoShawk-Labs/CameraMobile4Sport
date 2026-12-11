@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
+import 'package:volleylive/core/security/log_sanitizer.dart';
 import 'package:volleylive/domain/models/scoreboard_burn_in_state.dart';
 import 'package:volleylive/domain/models/streaming_config.dart';
 
@@ -459,17 +460,28 @@ class NativeStreamBurnerBridge {
         return false;
       }
     } on PlatformException catch (e) {
-      debugPrint('[NativeStreamBurnerBridge] startStream failed: ${e.message}');
+      debugPrint(
+        '[NativeStreamBurnerBridge] startStream failed: ${LogSanitizer.sanitize(e.message ?? '')}',
+      );
       _setStatus(NativeStreamStatus.error);
       return false;
     }
   }
 
-  /// Stops active RootEncoder RTMP/RTMPS broadcast and releases hardware MediaCodec & Camera2.
+  /// Informacja diagnostyczna (do testów bezpieczeństwa), czy w pamięci RAM zalegają
+  /// dane punktu RTMP / klucza strumienia.
+  bool get hasCachedCredentials =>
+      (_lastRtmpUrl?.isNotEmpty ?? false) ||
+      (_lastStreamKey?.isNotEmpty ?? false);
+
+  /// Stops active RootEncoder RTMP/RTMPS broadcast, releases hardware MediaCodec & Camera2,
+  /// and wipes cached RTMP credentials from RAM (SEC-2).
   Future<void> stopStream() async {
     _intentionalStop = true;
     _reconnectTimer?.cancel();
     _retryAttempt = 0;
+    _lastRtmpUrl = null;
+    _lastStreamKey = null;
     try {
       await _methodChannel.invokeMethod('stopStream');
       _setStatus(NativeStreamStatus.stopped);
@@ -480,7 +492,9 @@ class NativeStreamBurnerBridge {
         ),
       );
     } on PlatformException catch (e) {
-      debugPrint('[NativeStreamBurnerBridge] stopStream error: ${e.message}');
+      debugPrint(
+        '[NativeStreamBurnerBridge] stopStream error: ${LogSanitizer.sanitize(e.message ?? '')}',
+      );
     }
   }
 

@@ -51,6 +51,8 @@ dependencies:
   ffmpeg_kit_flutter_new: ^4.6.2
   apivideo_live_stream: ^1.2.0
   flutter_svg: ^2.3.0
+  http: ^1.3.0
+  flutter_appauth: ^12.1.0
 
 dev_dependencies:
   flutter_test:

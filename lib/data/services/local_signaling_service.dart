@@ -157,8 +157,11 @@ class LocalSignalingService implements ISignalingService {
                 _broadcastToOtherClients(data, socket);
               } else if (data is String) {
                 _handleRawMessage(data, fromSocket: socket);
-                // Rozgłoś do pozostałych klientów w trybie hub
-                _broadcastToOtherClients(data, socket);
+                // SEC-1: Nie rozgłaszaj wrażliwych komunikatów z konfiguracją strumienia
+                // do pozostałych klientów podłączonych w lokalnej sieci Wi-Fi.
+                if (!_isSensitiveStreamControlPayload(data)) {
+                  _broadcastToOtherClients(data, socket);
+                }
               }
             },
             onDone: () {
@@ -318,6 +321,23 @@ class LocalSignalingService implements ISignalingService {
     _setConnected(false);
     _updateClientCount();
   }
+
+  /// SEC-1: Komunikaty mogące zawierać konfigurację strumienia / klucz RTMP
+  /// nigdy nie są rozgłaszane do pozostałych podłączonych klientów (np. statystyka).
+  static bool isSensitiveStreamControlPayload(String rawJson) {
+    try {
+      final msg = P2PMessage.fromJson(rawJson);
+      return msg.type == P2PMessageType.updateStreamConfig ||
+          msg.type == P2PMessageType.commandStream;
+    } catch (_) {
+      return rawJson.contains('updateStreamConfig') ||
+          rawJson.contains('commandStream') ||
+          rawJson.contains('streamKey');
+    }
+  }
+
+  bool _isSensitiveStreamControlPayload(String rawJson) =>
+      isSensitiveStreamControlPayload(rawJson);
 
   void _handleRawMessage(dynamic data, {WebSocket? fromSocket}) {
     try {

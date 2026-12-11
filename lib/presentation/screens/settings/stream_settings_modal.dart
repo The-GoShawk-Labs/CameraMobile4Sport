@@ -8,6 +8,8 @@ import 'package:volleylive/domain/models/streaming_config.dart';
 import 'package:volleylive/presentation/providers/match_provider.dart';
 import 'package:volleylive/presentation/providers/p2p_connection_provider.dart';
 import 'package:volleylive/presentation/providers/streamer_provider.dart';
+import 'package:volleylive/presentation/providers/youtube_broadcast_provider.dart';
+import 'package:volleylive/presentation/widgets/youtube_broadcast_creator_card.dart';
 
 class StreamSettingsModal extends StatefulWidget {
   const StreamSettingsModal({super.key});
@@ -22,7 +24,25 @@ class _StreamSettingsModalState extends State<StreamSettingsModal> {
   Map<String, dynamic>? _hardwareValidationResult;
   bool _isValidatingHardware = false;
   bool _isStreamKeyObscured = true;
+  bool _hasManualKeyEdits = false;
+  bool _showManualRtmpTab = false;
   StreamerProvider? _streamerRef;
+
+  YouTubeBroadcastProvider? _maybeWatchYouTube(BuildContext context) {
+    try {
+      return Provider.of<YouTubeBroadcastProvider>(context, listen: true);
+    } on ProviderNotFoundException {
+      return null;
+    }
+  }
+
+  YouTubeBroadcastProvider? _maybeReadYouTube(BuildContext context) {
+    try {
+      return Provider.of<YouTubeBroadcastProvider>(context, listen: false);
+    } on ProviderNotFoundException {
+      return null;
+    }
+  }
 
   P2PConnectionProvider? _maybeWatchP2P(BuildContext context) {
     try {
@@ -110,7 +130,7 @@ class _StreamSettingsModalState extends State<StreamSettingsModal> {
   @override
   void dispose() {
     final key = _keyController.text.trim();
-    if (key.isNotEmpty && _streamerRef != null) {
+    if (_hasManualKeyEdits && key.isNotEmpty && _streamerRef != null) {
       unawaited(_streamerRef!.saveStreamKey(key));
     }
     _keyController.dispose();
@@ -122,9 +142,17 @@ class _StreamSettingsModalState extends State<StreamSettingsModal> {
   Widget build(BuildContext context) {
     final streamer = context.watch<StreamerProvider>();
     final p2p = _maybeWatchP2P(context);
+    final yt = _maybeWatchYouTube(context);
+    final hasYouTubeProvider = yt != null;
     final isSingleMode = p2p == null || p2p.isSinglePhoneMode;
     final config = streamer.config;
     final complianceIssues = config.complianceIssues;
+    final isCurrentlyLive = isSingleMode
+        ? (streamer.streamingState == StreamingState.live ||
+              streamer.streamingState == StreamingState.connecting ||
+              streamer.streamingState == StreamingState.reconnecting)
+        : (p2p.isRemoteStreamLive || p2p.isRemoteStreamConnecting);
+    final showYouTubeTab = hasYouTubeProvider && !_showManualRtmpTab;
 
     final viewInsets = MediaQuery.of(context).viewInsets;
 
@@ -175,8 +203,154 @@ class _StreamSettingsModalState extends State<StreamSettingsModal> {
 
             if (!isSingleMode) ...[
               _buildDualSyncBanner(p2p, streamer),
-              const SizedBox(height: 14),
+              const SizedBox(height: 12),
             ],
+
+            // KROK 2 (styl SportCam): Przejrzysty wybór źródła — YouTube Live vs Własny RTMP / OBS
+            if (hasYouTubeProvider) ...[
+              Container(
+                padding: const EdgeInsets.all(4),
+                decoration: BoxDecoration(
+                  color: AppTheme.surfaceCard,
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(color: Colors.white12),
+                ),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: InkWell(
+                        borderRadius: BorderRadius.circular(9),
+                        onTap: () => setState(() => _showManualRtmpTab = false),
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(vertical: 9),
+                          decoration: BoxDecoration(
+                            color: showYouTubeTab
+                                ? AppTheme.redLive
+                                : Colors.transparent,
+                            borderRadius: BorderRadius.circular(9),
+                          ),
+                          child: Row(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: [
+                              Icon(
+                                Icons.play_circle_fill,
+                                size: 16,
+                                color: showYouTubeTab
+                                    ? Colors.white
+                                    : Colors.white60,
+                              ),
+                              const SizedBox(width: 6),
+                              Text(
+                                'YouTube Live',
+                                style: TextStyle(
+                                  color: showYouTubeTab
+                                      ? Colors.white
+                                      : Colors.white70,
+                                  fontWeight: FontWeight.bold,
+                                  fontSize: 12,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                    Expanded(
+                      child: InkWell(
+                        borderRadius: BorderRadius.circular(9),
+                        onTap: () => setState(() => _showManualRtmpTab = true),
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(vertical: 9),
+                          decoration: BoxDecoration(
+                            color: !showYouTubeTab
+                                ? AppTheme.cyanAccent.withValues(alpha: 0.25)
+                                : Colors.transparent,
+                            borderRadius: BorderRadius.circular(9),
+                          ),
+                          child: Row(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: [
+                              Icon(
+                                Icons.settings_input_antenna,
+                                size: 15,
+                                color: !showYouTubeTab
+                                    ? AppTheme.cyanAccent
+                                    : Colors.white60,
+                              ),
+                              const SizedBox(width: 6),
+                              Text(
+                                'Własny RTMP / OBS',
+                                style: TextStyle(
+                                  color: !showYouTubeTab
+                                      ? Colors.white
+                                      : Colors.white70,
+                                  fontWeight: FontWeight.bold,
+                                  fontSize: 12,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 12),
+            ],
+
+            if (showYouTubeTab) ...[
+              // KROKI 3-7: Uproszczony kreator YouTube Live (bez jawnego klucza RTMP)
+              YouTubeBroadcastCreatorCard(
+                isStreamCurrentlyLive: isCurrentlyLive,
+                onBroadcastCreated: (info) {
+                  setState(() {
+                    _urlController.text = info.ingestionAddress;
+                    _keyController.clear();
+                    _hasManualKeyEdits = false;
+                  });
+                  unawaited(_syncToPhoneA(p2p, streamer));
+                },
+                onStartStreamRequested: () async {
+                  await _startActiveStreamFromModal(
+                    context,
+                    streamer: streamer,
+                    p2p: p2p,
+                    isSingleMode: isSingleMode,
+                  );
+                },
+                onStopStreamRequested: () async {
+                  await _stopActiveStreamOnly(
+                    streamer: streamer,
+                    p2p: p2p,
+                    isSingleMode: isSingleMode,
+                  );
+                },
+                onStopActiveStreamForFinalize: isCurrentlyLive
+                    ? () => _stopActiveStreamOnly(
+                          streamer: streamer,
+                          p2p: p2p,
+                          isSingleMode: isSingleMode,
+                        )
+                    : null,
+              ),
+              const SizedBox(height: 12),
+              OutlinedButton(
+                style: OutlinedButton.styleFrom(
+                  foregroundColor: Colors.white70,
+                  side: const BorderSide(color: Colors.white24),
+                  padding: const EdgeInsets.symmetric(vertical: 11),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                ),
+                onPressed: () => Navigator.pop(context, false),
+                child: const Text(
+                  'WRÓĆ DO KAMERY',
+                  style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12),
+                ),
+              ),
+            ] else ...[
 
             // PRESET SELECTOR (YouTube Live Presets & Custom)
             const Text(
@@ -378,26 +552,18 @@ class _StreamSettingsModalState extends State<StreamSettingsModal> {
                   icon: const Icon(Icons.arrow_drop_down, color: AppTheme.cyanAccent),
                   onSelected: (url) async {
                     _urlController.text = url;
-                    var nextConfig = config.copyWith(serverUrl: url);
-                    if (!nextConfig.requiresStreamKey &&
-                        nextConfig.isCustomRtmp &&
-                        _keyController.text.trim() ==
-                            StreamConfig.defaultYouTubeStreamKey) {
-                      _keyController.clear();
-                      nextConfig = nextConfig.copyWith(streamKey: '');
-                      await streamer.saveStreamKey('');
-                    }
+                    final nextConfig = config.copyWith(serverUrl: url);
                     streamer.updateStreamConfig(nextConfig);
                     unawaited(_syncToPhoneA(p2p, streamer));
                   },
                   itemBuilder: (context) => [
                     const PopupMenuItem(
-                      value: 'rtmp://a.rtmp.youtube.com/live2',
-                      child: Text('YouTube Live Główny (RTMP - sprawdzony w OBS)'),
+                      value: 'rtmps://a.rtmps.youtube.com/live2',
+                      child: Text('YouTube Live Główny (RTMPS - szyfrowany, zalecany)'),
                     ),
                     const PopupMenuItem(
-                      value: 'rtmps://a.rtmps.youtube.com/live2',
-                      child: Text('YouTube Live Główny (RTMPS)'),
+                      value: 'rtmp://a.rtmp.youtube.com/live2',
+                      child: Text('YouTube Live Główny (RTMP - awaryjny)'),
                     ),
                     const PopupMenuItem(
                       value: 'rtmps://b.rtmps.youtube.com/live2?backup=1',
@@ -523,9 +689,7 @@ class _StreamSettingsModalState extends State<StreamSettingsModal> {
                         _keyController.selection = TextSelection.collapsed(
                           offset: pasted.length,
                         );
-                        streamer.updateStreamConfig(
-                          config.copyWith(streamKey: pasted),
-                        );
+                        _hasManualKeyEdits = false;
                         await streamer.saveStreamKey(pasted);
                         await _syncToPhoneA(p2p, streamer);
                         if (mounted) {
@@ -548,11 +712,10 @@ class _StreamSettingsModalState extends State<StreamSettingsModal> {
                         iconSize: 18,
                         icon: const Icon(Icons.clear, color: Colors.white54),
                         tooltip: 'Wyczyść pole klucza',
-                        onPressed: () {
+                        onPressed: () async {
                           _keyController.clear();
-                          streamer.updateStreamConfig(
-                            config.copyWith(streamKey: ''),
-                          );
+                          _hasManualKeyEdits = false;
+                          await streamer.clearStreamKey();
                           setState(() {});
                         },
                       ),
@@ -578,12 +741,14 @@ class _StreamSettingsModalState extends State<StreamSettingsModal> {
                 ),
               ),
               onChanged: (val) {
+                _hasManualKeyEdits = true;
                 streamer.updateStreamConfig(config.copyWith(streamKey: val.trim()));
                 unawaited(_syncToPhoneA(p2p, streamer));
                 setState(() {});
               },
               onSubmitted: (val) async {
                 if (val.trim().isNotEmpty) {
+                  _hasManualKeyEdits = false;
                   await streamer.saveStreamKey(val.trim());
                   await _syncToPhoneA(p2p, streamer);
                   if (context.mounted) {
@@ -828,7 +993,7 @@ class _StreamSettingsModalState extends State<StreamSettingsModal> {
                           config: effectiveCfg,
                         );
                       }
-                      if (context.mounted) {
+                        if (context.mounted) {
                         Navigator.pop(context, true);
                       }
                     },
@@ -836,12 +1001,73 @@ class _StreamSettingsModalState extends State<StreamSettingsModal> {
                 ),
               ],
             ),
+            ],
           ],
         ),
       ),
     ),
   );
 }
+
+  Future<void> _startActiveStreamFromModal(
+    BuildContext context, {
+    required StreamerProvider streamer,
+    required P2PConnectionProvider? p2p,
+    required bool isSingleMode,
+  }) async {
+    final yt = _maybeReadYouTube(context);
+    final match = _maybeReadMatch(context);
+    final resolvedKey = await streamer.config.resolveEffectiveStreamKey();
+    final effectiveCfg = streamer.config.copyWith(streamKey: resolvedKey);
+
+    if (!isSingleMode) {
+      if (p2p == null || p2p.connectionState != CameraConnectionState.connected) {
+        if (context.mounted) {
+          ScaffoldMessenger.of(context).hideCurrentSnackBar();
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              backgroundColor: Color(0xFFE53935),
+              content: Text(
+                'Brak połączenia P2P z kamerą Phone A. Połącz urządzenia przed uruchomieniem transmisji.',
+                style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold),
+              ),
+            ),
+          );
+        }
+        return;
+      }
+      if (match != null) {
+        await p2p.sendUpdateOverlayConfig(
+          streamer.buildOverlayBurnInState(match.session),
+          useThreeLetterAcronyms: streamer.useThreeLetterAcronyms,
+          showServeIndicator: streamer.showServeIndicator,
+          showTimeoutCountdown: streamer.showTimeoutCountdown,
+        );
+      }
+      await p2p.sendUpdateStreamConfig(effectiveCfg);
+      await p2p.sendCommandStream(action: 'start', config: effectiveCfg);
+      yt?.markStreamStarted();
+    }
+    if (context.mounted) {
+      Navigator.pop(context, true);
+    }
+  }
+
+  Future<void> _stopActiveStreamOnly({
+    required StreamerProvider streamer,
+    required P2PConnectionProvider? p2p,
+    required bool isSingleMode,
+  }) async {
+    final yt = _maybeReadYouTube(context);
+    if (!isSingleMode && p2p != null) {
+      await p2p.sendCommandStream(action: 'stop');
+    } else if (streamer.streamingState == StreamingState.live ||
+        streamer.streamingState == StreamingState.connecting ||
+        streamer.streamingState == StreamingState.reconnecting) {
+      await streamer.toggleLiveStream();
+    }
+    yt?.markStreamPaused();
+  }
 
   Widget _buildDualSyncBanner(
     P2PConnectionProvider p2p,

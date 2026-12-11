@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<network-security-config>
+    <!--
+      Domyślnie dozwolony jest lokalny ruch w sieci Wi-Fi (P2P Phone A <-> Phone B oraz lokalny OBS RTMP),
+      natomiast wszystkie domeny Google / YouTube API bezwzględnie wymuszają szyfrowanie HTTPS/TLS
+      i ufają wyłącznie systemowym certyfikatom CA (ochrona przed MITM na halach sportowych).
+    -->
+    <base-config cleartextTrafficPermitted="true">
+        <trust-anchors>
+            <certificates src="system" />
+        </trust-anchors>
+    </base-config>
+
+    <domain-config cleartextTrafficPermitted="false">
+        <domain includeSubdomains="true">googleapis.com</domain>
+        <domain includeSubdomains="true">google.com</domain>
+        <domain includeSubdomains="true">googleusercontent.com</domain>
+        <domain includeSubdomains="true">youtube.com</domain>
+        <domain includeSubdomains="true">youtu.be</domain>
+        <trust-anchors>
+            <certificates src="system" />
+        </trust-anchors>
+    </domain-config>
+</network-security-config>

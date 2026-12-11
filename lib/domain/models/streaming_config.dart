@@ -148,8 +148,8 @@ enum YouTubeLivePreset {
 
 /// Comprehensive streaming configuration compliant with YouTube Live ingestion standards.
 class StreamConfig {
-  static const String defaultYouTubeRtmpUrl = 'rtmp://a.rtmp.youtube.com/live2';
-  static const String defaultYouTubeStreamKey = 'ka5a-xpka-g4hr-z7ke-6x2u';
+  static const String defaultYouTubeRtmpsUrl = 'rtmps://a.rtmps.youtube.com/live2';
+  static const String defaultYouTubeRtmpUrl = defaultYouTubeRtmpsUrl;
 
   static const String prefKeyServerUrl = 'stream_config_server_url';
   static const String prefKeyPreset = 'stream_config_preset';
@@ -185,8 +185,8 @@ class StreamConfig {
   final ScoreboardThemeStyle scoreboardStyle;
 
   const StreamConfig({
-    this.serverUrl = defaultYouTubeRtmpUrl,
-    this.streamKey = defaultYouTubeStreamKey,
+    this.serverUrl = defaultYouTubeRtmpsUrl,
+    this.streamKey = '',
     this.credentialReference = '',
     this.preset = YouTubeLivePreset.youtube1080pStudio6800,
     this.width = 1920,
@@ -206,8 +206,8 @@ class StreamConfig {
   /// Factory creating configuration directly from preset defaults
   factory StreamConfig.fromPreset(
     YouTubeLivePreset preset, {
-    String serverUrl = defaultYouTubeRtmpUrl,
-    String streamKey = defaultYouTubeStreamKey,
+    String serverUrl = defaultYouTubeRtmpsUrl,
+    String streamKey = '',
     String credentialReference = '',
     bool isAudioMuted = false,
     bool isLocalProgramRecordingEnabled = true,
@@ -338,9 +338,9 @@ class StreamConfig {
 
   bool get isYouTubeCompliant => complianceIssues.isEmpty;
 
-  Map<String, dynamic> toMap() => {
+  Map<String, dynamic> toMap({bool includeStreamKey = false}) => {
     'serverUrl': serverUrl,
-    'streamKey': streamKey,
+    if (includeStreamKey) 'streamKey': streamKey,
     'credentialReference': credentialReference,
     'preset': preset.id,
     'width': width,
@@ -358,6 +358,13 @@ class StreamConfig {
     'profile': 'high', // AVCProfileHigh
     'bitrateMode': 'CBR',
   };
+
+  /// Bezpieczna mapa bez jawnego klucza strumienia (do logów/telemetrii).
+  Map<String, dynamic> toSafeMap() => toMap(includeStreamKey: false);
+
+  @override
+  String toString() =>
+      'StreamConfig(serverUrl: $serverUrl, hasKey: ${streamKey.isNotEmpty || credentialReference.isNotEmpty}, preset: ${preset.id}, ${width}x$height@$fps)';
 
   factory StreamConfig.fromMap(Map<String, dynamic> map) {
     ScoreboardThemeStyle style = ScoreboardThemeStyle.tvProBroadcast;
@@ -396,13 +403,14 @@ class StreamConfig {
   factory StreamConfig.fromJson(String source) =>
       StreamConfig.fromMap(jsonDecode(source) as Map<String, dynamic>);
 
-  /// Persists settings to SharedPreferences
+  /// Persists non-sensitive settings to SharedPreferences.
+  /// Raw stream keys are NEVER written to SharedPreferences (stored strictly in SecureStorageService).
   Future<void> saveToPreferences() async {
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString(prefKeyServerUrl, serverUrl);
     await prefs.setString(prefKeyPreset, preset.id);
     await prefs.setString(prefKeyCredRef, credentialReference);
-    await prefs.setString(prefKeyDirectStreamKey, streamKey);
+    await prefs.remove(prefKeyDirectStreamKey);
     await prefs.setInt(prefKeyWidth, width);
     await prefs.setInt(prefKeyHeight, height);
     await prefs.setInt(prefKeyFps, fps);
@@ -416,7 +424,8 @@ class StreamConfig {
     await prefs.setString(prefKeyScoreboardStyle, scoreboardStyle.name);
   }
 
-  /// Restores configuration from SharedPreferences
+  /// Restores configuration from SharedPreferences and migrates any legacy
+  /// plaintext stream key directly into hardware-backed SecureStorageService.
   static Future<StreamConfig> loadFromPreferences() async {
     final prefs = await SharedPreferences.getInstance();
     final presetId = prefs.getString(prefKeyPreset);
@@ -433,16 +442,22 @@ class StreamConfig {
         ? YouTubeLivePreset.youtube1080pStudio6800
         : YouTubeLivePreset.fromId(presetId);
 
-    var serverUrl = prefs.getString(prefKeyServerUrl) ?? defaultYouTubeRtmpUrl;
-    if (serverUrl.trim().isEmpty ||
-        serverUrl.trim() == 'rtmps://a.rtmps.youtube.com/live2') {
-      serverUrl = defaultYouTubeRtmpUrl;
+    var serverUrl = prefs.getString(prefKeyServerUrl) ?? defaultYouTubeRtmpsUrl;
+    if (serverUrl.trim().isEmpty) {
+      serverUrl = defaultYouTubeRtmpsUrl;
     }
-    final credRef = prefs.getString(prefKeyCredRef) ?? '';
-    var directKey = prefs.getString(prefKeyDirectStreamKey) ?? '';
-    final isYouTubeUrl = serverUrl.toLowerCase().contains('youtube.com');
-    if (directKey.trim().isEmpty && credRef.trim().isEmpty && isYouTubeUrl) {
-      directKey = defaultYouTubeStreamKey;
+    var credRef = prefs.getString(prefKeyCredRef) ?? '';
+    final legacyDirectKey = (prefs.getString(prefKeyDirectStreamKey) ?? '').trim();
+    if (legacyDirectKey.isNotEmpty) {
+      if (credRef.trim().isEmpty) {
+        try {
+          credRef = await SecureStorageService.storeCredential(
+            credentialValue: legacyDirectKey,
+          );
+          await prefs.setString(prefKeyCredRef, credRef);
+        } catch (_) {}
+      }
+      await prefs.remove(prefKeyDirectStreamKey);
     }
     final width = isLegacyDefault
         ? preset.width
@@ -473,7 +488,7 @@ class StreamConfig {
 
     return StreamConfig(
       serverUrl: serverUrl,
-      streamKey: directKey,
+      streamKey: '',
       credentialReference: credRef,
       preset: preset,
       width: width,
